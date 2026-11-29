@@ -59,15 +59,16 @@ if $do_rules; then
   shopt -s nullglob
   files=("$rules_dir"/*.yaml "$rules_dir"/*.yml)
   [ "${#files[@]}" -gt 0 ] || { echo "no rule files in $rules_dir" >&2; exit 1; }
-  mt=(mimirtool rules --address="$GRAFANA_RULER_URL" --id="$GRAFANA_INSTANCE_ID" --key="$GRAFANA_RULES_TOKEN")
+  # the connection flags go after the subcommand (mimirtool rules diff --address ...), not before it
+  conn=(--address="$GRAFANA_RULER_URL" --id="$GRAFANA_INSTANCE_ID" --key="$GRAFANA_RULES_TOKEN")
   # run from the directory so that the namespace is the bare file name (platform.yaml), not a path
   cd "$rules_dir"
   for f in "${files[@]}"; do
     name="$(basename "$f")"
     echo "== rules: $name (namespace $name)"
-    "${mt[@]}" diff --rule-files="$name"
+    mimirtool rules diff "${conn[@]}" --rule-files="$name"
     if ! $dry; then
-      "${mt[@]}" load "$name"
+      mimirtool rules load "${conn[@]}" "$name"
     fi
   done
 fi
