@@ -16,12 +16,13 @@ while IFS= read -r f; do
   [ -n "$f" ] || continue
   case "$f" in
     # Do not change the server
-    *.md | .github/* | scripts/* | Makefile | .ansible-lint | .yamllint | .gitignore | .env.example | requirements.txt)
+    *.md | .github/* | scripts/* | monitoring/* | Makefile | .ansible-lint | .yamllint | .gitignore | .env.example | requirements.txt)
       ;;
     roles/microk8s/*) add_tag microk8s ;;
     roles/coredns/*) add_tag coredns ;;
     roles/argocd/*) add_tag argocd ;;
     roles/reloader/*) add_tag reloader ;;
+    roles/alloy/*) add_tag alloy ;;
     roles/application-pvc/*) add_tag pvc ;;
     roles/k8s-secrets/*) add_tag secrets ;;
     roles/vault/*) add_tag vault ;;
@@ -29,6 +30,7 @@ while IFS= read -r f; do
     roles/redis/*) add_tag redis ;;
     roles/common/*) add_tag common ;;
     roles/backup/*) add_tag backup ;;
+    inventories/production/group_vars/all/alloy*.yml) add_tag alloy ;;
     inventories/production/group_vars/all/argocd*.yml) add_tag argocd ;;
     inventories/production/group_vars/all/coredns*.yml) add_tag coredns ;;
     inventories/production/group_vars/all/k8s_secrets*.yml) add_tag secrets ;;

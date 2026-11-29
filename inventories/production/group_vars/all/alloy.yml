@@ -1,0 +1,13 @@
+---
+# Grafana Alloy: metrics and pod logs of the cluster and of every application to Grafana Cloud (role alloy, README "Monitoring").
+# The credentials are not here: the Secret grafana-cloud comes from the vault entry monitoring-grafana-cloud.
+alloy_cluster_name: production
+# Grafana Cloud > your stack > Prometheus > Details > Remote Write Endpoint (set it before `make deploy TAGS=alloy`).
+alloy_remote_write_url: "https://prometheus-prod-37-prod-ap-southeast-1.grafana.net/api/prom/push"
+# Pod logs to Grafana Cloud Loki (all namespaces but kube-system, kube-public, kube-node-lease, monitoring).
+# Grafana Cloud > your stack > Loki > Details > URL, with /loki/api/v1/push. The Loki user ID goes in the vault (logs-username).
+# alloy_logs_enabled: true
+alloy_loki_url: "https://logs-prod-020.grafana.net/loki/api/v1/push"
+# alloy_logs_exclude_namespaces: [kube-system, kube-public, kube-node-lease, monitoring]
+# alloy_scrape_interval: 60s
+# alloy_kubelet_address_format: direct   # or proxy, if the kubelet targets answer 401/403
