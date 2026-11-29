@@ -14,6 +14,23 @@ alloy_cluster_name: production
 alloy_remote_write_url: ""
 alloy_scrape_interval: 60s
 
+# Series budget (Grafana Cloud free tier: about 10,000 active series). Pods with prometheus.io/scrape are scraped only in these
+# namespaces: the services (`application`) and the ingress controller (`ingress`). cert-manager, argocd and reloader annotate their
+# pods too, and their controller_runtime_*/workqueue_* histograms cost hundreds of series that no rule or dashboard uses.
+# Empty = every namespace.
+alloy_autodiscovery_namespaces: [application, ingress]
+# kube-state-metrics series dropped on top of the chart's default allow list. The rules and dashboards of mm-monitoring use
+# kube_deployment_spec_replicas, kube_deployment_status_replicas_available, kube_horizontalpodautoscaler_*, kube_job_status_*,
+# kube_pod_container_resource_*, kube_pod_container_status_restarts_total, kube_pod_status_phase and kube_pod_status_ready:
+# check mm-monitoring before adding to this list. (ReplicaSets pile up with every deploy: the biggest single group.)
+alloy_ksm_exclude_metrics:
+  - kube_replicaset.*
+  - kube_configmap_.*
+  - kube_secret_.*
+  - kube_deployment_status_condition
+  - kube_deployment_status_observed_generation
+  - kube_deployment_metadata_generation
+
 # Pod logs to Grafana Cloud Loki, streamed through the Kubernetes API (no hostPath, one pod). Off: metrics only.
 alloy_logs_enabled: true
 # Grafana Cloud: stack > Loki > Details > URL, with the path: https://logs-prod-NNN.grafana.net/loki/api/v1/push.

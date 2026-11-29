@@ -41,6 +41,9 @@ clusterMetrics:
     nodeAddressFormat: {{ alloy_kubelet_address_format }}
   cadvisor:
     nodeAddressFormat: {{ alloy_kubelet_address_format }}
+  kube-state-metrics:
+    metricsTuning:
+      excludeMetrics: {{ alloy_ksm_exclude_metrics | to_json }}
 
 # The nodes (node-exporter).
 hostMetrics:
@@ -64,6 +67,7 @@ annotationAutodiscovery:
   # pods only: an annotated Service would be scraped a second time
   services:
     enabled: false
+  namespaces: {{ alloy_autodiscovery_namespaces | to_json }}
 
 telemetryServices:
   kube-state-metrics:

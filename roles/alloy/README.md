@@ -5,9 +5,9 @@ self-hosted). It is the platform's only collector: a service needs no change her
 
 What it collects (see `templates/values.yaml.j2`, written against the pinned `alloy_chart_version`):
 
-- `clusterMetrics`: kubelet, cAdvisor, kube-state-metrics (default allow lists).
+- `clusterMetrics`: kubelet, cAdvisor, kube-state-metrics (default allow lists), minus `alloy_ksm_exclude_metrics` (ReplicaSets, ConfigMaps, Secrets and a few deployment conditions that nothing uses).
 - `hostMetrics.linuxHosts`: node-exporter.
-- `annotationAutodiscovery`: **every pod in every namespace that has `prometheus.io/scrape: "true"`** (with `prometheus.io/port` and `/path`). The `go-application` chart adds them with `metrics.enabled: true`.
+- `annotationAutodiscovery`: **every pod in `alloy_autodiscovery_namespaces` (`application`, `ingress`; empty = all) that has `prometheus.io/scrape: "true"`** (with `prometheus.io/port` and `/path`). The `go-application` chart adds them with `metrics.enabled: true`.
   An unready pod is scraped too (so `up` is 0 instead of the series vanishing). The ingress controller is scraped when its pods carry the same annotations (verify at deploy:
   `nginx_ingress_controller_requests` in Explore).
 - `podLogsViaKubernetesApi` (`alloy_logs_enabled`): the logs of **every pod in every namespace but `alloy_logs_exclude_namespaces`**, to Grafana Cloud Loki, streamed through the API server
