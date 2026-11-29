@@ -66,7 +66,7 @@ if $do_rules; then
   for f in "${files[@]}"; do
     name="$(basename "$f")"
     echo "== rules: $name (namespace $name)"
-    mimirtool rules diff "${conn[@]}" --rule-files="$name"
+    mimirtool rules diff "${conn[@]}" "$name"
     if ! $dry; then
       mimirtool rules load "${conn[@]}" "$name"
     fi
