@@ -1,0 +1,35 @@
+---
+alloy_namespace: monitoring
+alloy_helm_release: monitoring
+alloy_helm_repo_name: grafana
+alloy_helm_repo_url: https://grafana.github.io/helm-charts
+alloy_chart: grafana/k8s-monitoring
+# Pinned: the values schema changes between major versions, templates/values.yaml.j2 is written against `helm show values`
+# of this one. Move it deliberately (README, "Upgrading the chart").
+alloy_chart_version: "4.6.2"
+
+# Name of this cluster in every series (label `cluster`).
+alloy_cluster_name: production
+# Grafana Cloud: stack > Prometheus > Details > Remote Write Endpoint. No default: the role stops without it.
+alloy_remote_write_url: ""
+alloy_scrape_interval: 60s
+
+# Pod logs to Grafana Cloud Loki, streamed through the Kubernetes API (no hostPath, one pod). Off: metrics only.
+alloy_logs_enabled: true
+# Grafana Cloud: stack > Loki > Details > URL, with the path: https://logs-prod-NNN.grafana.net/loki/api/v1/push.
+# Required when alloy_logs_enabled. No default: the role stops without it.
+alloy_loki_url: ""
+# Namespaces whose logs are not shipped (the agent must not ship its own). Everything else is.
+alloy_logs_exclude_namespaces: [kube-system, kube-public, kube-node-lease, monitoring]
+# Key of the Secret that holds the Loki user ID (different from the Prometheus instance ID in `username`).
+alloy_logs_username_key: logs-username
+
+# Secret with the keys `username` (Prometheus instance ID), `password` (access policy token, scopes metrics:write and
+# logs:write) and `logs-username` (Loki user ID), made by the k8s-secrets role from the vault entry monitoring-grafana-cloud.
+alloy_secret_name: grafana-cloud
+
+# How Alloy reaches the kubelet and cAdvisor: `direct` (node IP, port 10250) or `proxy` (through the API server).
+# MicroK8s: try `direct` first, switch to `proxy` if the kubelet targets show 401/403 (README, "Troubleshooting").
+alloy_kubelet_address_format: direct
+# Seconds helm and the rollout check wait.
+alloy_wait_timeout: 600

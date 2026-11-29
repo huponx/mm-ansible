@@ -1,0 +1,90 @@
+# Written against grafana/k8s-monitoring {{ alloy_chart_version }} (helm show values). Managed by Ansible (role alloy).
+# No secret in this file: the credentials are read from the Secret {{ alloy_namespace }}/{{ alloy_secret_name }}.
+cluster:
+  name: {{ alloy_cluster_name | to_json }}
+
+global:
+  scrapeInterval: {{ alloy_scrape_interval }}
+
+destinations:
+  grafana-cloud:
+    type: prometheus
+    url: {{ alloy_remote_write_url | to_json }}
+    auth:
+      type: basic
+    secret:
+      create: false
+      name: {{ alloy_secret_name }}
+      namespace: {{ alloy_namespace }}
+    # keys of the Secret: username, password (the chart defaults)
+{% if alloy_logs_enabled %}
+  grafana-cloud-logs:
+    type: loki
+    url: {{ alloy_loki_url | to_json }}
+    auth:
+      type: basic
+      usernameKey: {{ alloy_logs_username_key }}
+      passwordKey: password
+    secret:
+      create: false
+      name: {{ alloy_secret_name }}
+      namespace: {{ alloy_namespace }}
+{% endif %}
+
+# The cluster itself: kubelet, cAdvisor, kube-state-metrics (the default allow lists keep the series count low).
+clusterMetrics:
+  enabled: true
+  destinations: [grafana-cloud]
+  kubelet:
+    nodeAddressFormat: {{ alloy_kubelet_address_format }}
+  kubeletResource:
+    nodeAddressFormat: {{ alloy_kubelet_address_format }}
+  cadvisor:
+    nodeAddressFormat: {{ alloy_kubelet_address_format }}
+
+# The nodes (node-exporter).
+hostMetrics:
+  enabled: true
+  destinations: [grafana-cloud]
+  linuxHosts:
+    enabled: true
+
+# Every application: any pod, in any namespace, that carries the annotations the go-application chart adds with
+# `metrics.enabled` (prometheus.io/scrape, /port, /path). A service added later needs nothing here.
+annotationAutodiscovery:
+  enabled: true
+  destinations: [grafana-cloud]
+  annotations:
+    scrape: prometheus.io/scrape
+    metricsPath: prometheus.io/path
+    metricsPortNumber: prometheus.io/port
+  pods:
+    # an unready pod is scraped too, so `up` is 0 (ServiceDown) instead of the series vanishing
+    onlyScrapeReadyPods: false
+  # pods only: an annotated Service would be scraped a second time
+  services:
+    enabled: false
+
+telemetryServices:
+  kube-state-metrics:
+    deploy: true
+  node-exporter:
+    deploy: true
+
+collectors:
+  alloy-metrics:
+    presets: [clustered, statefulset]
+
+{% if alloy_logs_enabled %}
+# Pod logs of every namespace but the excluded ones, streamed through the API server (MicroK8s keeps the container logs
+# behind symlinks into the snap's containerd directory, so tailing /var/log/pods would need extra hostPath mounts).
+# Labels: namespace, pod, container, job (namespace/workload), service_name. A service added later needs nothing here.
+podLogsViaKubernetesApi:
+  enabled: true
+  destinations: [grafana-cloud-logs]
+  excludeNamespaces: {{ alloy_logs_exclude_namespaces | to_json }}
+
+{% endif %}
+# No cluster events.
+selfReporting:
+  enabled: false

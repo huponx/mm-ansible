@@ -1,0 +1,3 @@
+---
+- name: Install Grafana Alloy (metrics to Grafana Cloud)
+  include_tasks: install.yml

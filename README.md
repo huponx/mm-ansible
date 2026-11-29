@@ -24,8 +24,9 @@ flowchart LR
 5. [PostgreSQL users and roles](#postgresql-users-and-roles)
 6. [Redis](#redis)
 7. [Kubernetes secrets](#kubernetes-secrets)
-8. [Other roles](#other-roles)
-9. [Troubleshooting](#troubleshooting)
+8. [Monitoring](#monitoring)
+9. [Other roles](#other-roles)
+10. [Troubleshooting](#troubleshooting)
 
 ## Repository layout
 
@@ -37,14 +38,17 @@ flowchart LR
 | `inventories/production/group_vars/all/*.yml` | Variables. `*_vault.yml` files are encrypted |
 | `playbooks/site.yml` | Everything: preflight, common, cluster, database, cache |
 | `playbooks/{cluster,database,cache,common}.yml` | One part each, imported by `site.yml` |
-| `roles/` | `microk8s`, `coredns`, `argocd`, `reloader`, `application-pvc`, `k8s-secrets`, `postgres`, `redis`, `vault`, `common`, `backup` |
+| `roles/` | `microk8s`, `coredns`, `argocd`, `reloader`, `alloy`, `application-pvc`, `k8s-secrets`, `postgres`, `redis`, `vault`, `common`, `backup` |
 | `.github/workflows/ci.yml` | Pull requests: lint, syntax check, then a dry run with diff of what the PR deploys (same tag plan as the deploy) |
 | `.github/workflows/drift.yml` | Every Monday (and by hand): a full dry run, to see drift between the server and the repository |
 | `.github/workflows/deploy.yml` | Push to `main` or manual run: deploy |
+| `.github/workflows/monitoring.yml`, `monitoring-drift.yml` | `monitoring/` changes: validate, diff on the pull request, publish to Grafana Cloud on merge; weekly drift check (see [Monitoring](#monitoring)) |
+| `monitoring/` | Alert rules and dashboards published to Grafana Cloud (`monitoring/README.md`) |
+| `scripts/load-grafana.sh` | Publishes `monitoring/` (idempotent, `--dry-run`), see [Monitoring](#monitoring) |
 | `huponx/actions` `ansible-setup` | Shared setup action (lives in the `actions` repo, used as `@v1`): Python, collections, SSH, vault file |
 | `Makefile` | Short commands, see `make help` |
 
-Tags: `microk8s`, `coredns`, `argocd`, `reloader`, `pvc`, `secrets`, `vault`, `postgres`, `postgres_users`, `redis`, `common`, `backup`
+Tags: `microk8s`, `coredns`, `argocd`, `reloader`, `alloy` (`monitoring`), `pvc`, `secrets`, `vault`, `postgres`, `postgres_users`, `redis`, `common`, `backup`
 (plus group tags `cluster`, `database`, `cache`).
 
 ## One-time setup
@@ -321,8 +325,8 @@ make lint                           # yamllint + ansible-lint
 
 | Changed files | Deploys |
 |---|---|
-| `roles/<role>/**` or `group_vars/all/<role>*.yml` of `microk8s`, `argocd`, `reloader`, `application-pvc` (tag `pvc`), `k8s-secrets` (tag `secrets`), `coredns`, `vault`, `postgres`, `redis`, `common`, `backup` | only the tags of those components, for example `argocd` |
-| docs (`*.md`), `.github/**`, `scripts/**`, `Makefile`, lint configs, `requirements.txt`, `.env.example` | nothing: the deploy job and its approval are skipped |
+| `roles/<role>/**` or `group_vars/all/<role>*.yml` of `microk8s`, `argocd`, `reloader`, `application-pvc` (tag `pvc`), `k8s-secrets` (tag `secrets`), `alloy` (tag `alloy`), `coredns`, `vault`, `postgres`, `redis`, `common`, `backup` | only the tags of those components, for example `argocd` |
+| docs (`*.md`), `.github/**`, `scripts/**`, `monitoring/**` (published by the Monitoring workflow instead), `Makefile`, lint configs, `requirements.txt`, `.env.example` | nothing: the deploy job and its approval are skipped |
 | anything else (`playbooks/`, `inventories/**/hosts.ini`, `ansible.cfg`, `requirements.yml`, a new role) | everything |
 
 So bumping `argocd_version` in `argocd.yml` deploys only `argocd`. **Actions, Deploy, Run workflow** always uses its own `tags` input (empty = everything).
@@ -857,6 +861,101 @@ coredns_hosts:
 at the top of the `.:53 { }` block of `kube-system/coredns`, then restarts CoreDNS only when the Corefile changed. The rest of the Corefile is not touched;
 an empty list removes the block. Re-enabling the MicroK8s `dns` add-on resets the ConfigMap: run the tag again. Test from a pod: `nslookup postgres.my-network.local`.
 
+## Monitoring
+
+Metrics and pod logs of the cluster and of every application go to **Grafana Cloud** (free tier, about 10,000 active series, about 50 GB of logs a month, 14 days). Nothing is self-hosted:
+Prometheus is Grafana Cloud's metrics store (Mimir, queried with PromQL), Loki its log store (LogQL), Grafana is the stack's own Grafana, and the cluster runs only the
+agent, **Grafana Alloy**, installed by the role `alloy` (tag `alloy`, after `k8s-secrets`). Alloy collects the kubelet, cAdvisor, kube-state-metrics
+and node-exporter, and **every pod, in any namespace, that carries `prometheus.io/scrape`** (so the services and the ingress controller). **Pod logs** of every namespace but `kube-system`, `kube-public`, `kube-node-lease` and `monitoring` go to Loki
+(streamed through the API server; the services already log JSON to stdout, a new service needs nothing). No cluster events.
+
+```mermaid
+flowchart LR
+  pods[Pods with prometheus.io/scrape] --> alloy[Alloy in namespace monitoring]
+  cluster[kubelet, cAdvisor, kube-state-metrics, node-exporter] --> alloy
+  alloy -->|remote write| gc[(Grafana Cloud Prometheus)]
+  logs[Pod logs, all namespaces but the system ones] --> alloy
+  alloy -->|push| loki[(Grafana Cloud Loki)]
+  git[monitoring/ in git] -->|merge: load-grafana.sh| gc
+  gc --> alerts[Alert rules] --> notif[email + Telegram]
+```
+
+**A new service is monitored by adding three lines, not by editing the platform:** `metrics.NewRPC(reg)` and `WithMetrics` in its code
+(`gocommon/README.md`), `application.metrics.enabled: true` in its chart (`go-application` >= 1.4.0), and optionally its own
+`monitoring/rules/<service>.yaml` and `monitoring/dashboards/<service>.json` if it has metrics of its own. Alloy needs no change.
+
+### Set it up (once)
+
+1. **Grafana Cloud** (grafana.com, your stack). Note the *remote write URL* (`https://prometheus-prod-NN-<region>.grafana.net/api/prom/push`),
+   the *instance ID* (its username), the Loki *URL* (stack > Loki > Details, `https://logs-prod-NNN.grafana.net/loki/api/v1/push`) and *user ID*, and the *ruler URL* (`https://prometheus-prod-NN-<region>.grafana.net`, Prometheus > Details). Create these
+   credentials, none shared (four, the last three are for publishing alerts and dashboards):
+
+   | Name | Kind and scope | Where it lives |
+   |---|---|---|
+   | `alloy-<cluster>` | Access Policy, scopes `metrics:write` and `logs:write` only | the vault (below), then the cluster Secret |
+   | `rules-admin` | Access Policy, `rules:read` + `rules:write` | your machine and the GitHub environment `monitoring` (secret `GRAFANA_RULES_TOKEN`) |
+   | `rules-read` | Access Policy, `rules:read` only | the GitHub environment (secret `GRAFANA_RULES_READ_TOKEN`: pull request diffs, drift) |
+   | `dashboards-admin` | Service account of the stack's Grafana, role Editor, token `glsa_...` | your machine and the GitHub environment (secret `GRAFANA_DASHBOARDS_TOKEN`) |
+
+   The last three never go into git or the cluster: the agent token is the only credential in the cluster, and it can only write metrics and logs.
+2. **Vault and Secret**: `make vault-edit F=k8s_secrets_vault.yml` and add
+   ```yaml
+   vault_k8s_secrets:
+     monitoring-grafana-cloud:
+       username: "<instance ID>"
+       password: "<the alloy-<cluster> token>"
+       logs-username: "<the Loki user ID>"   # not the Prometheus instance ID
+   ```
+   The entry `grafana-cloud` (namespace `monitoring`) is already in `k8s_secrets.yml`. Then `make deploy TAGS=secrets`.
+3. **Variables**: set `alloy_remote_write_url`, `alloy_loki_url` (and `alloy_cluster_name`) in `inventories/production/group_vars/all/alloy.yml`.
+4. `make check TAGS=alloy`, then `make deploy TAGS=alloy`. The role installs the chart `alloy_chart` at the **pinned** `alloy_chart_version` (the values
+   schema changes between major versions; `roles/alloy/templates/values.yaml.j2` is written against `helm show values` of that one) in the namespace
+   `alloy_namespace` (`monitoring`), with the credentials read from the Secret (nothing secret in the values), one `alloy-metrics` replica and a scrape interval of 60 s. The role stops with a message when `alloy_loki_url` or the Secret key `logs-username` is missing
+   (`alloy_logs_enabled: false` turns logs off).
+5. **Verify** (Grafana Cloud > Explore, data source `grafanacloud-<stack>-prom`): `up` lists every service pod, kubelet, cAdvisor and the ingress controller;
+   `grpc_server_handled_total` and `courier_deliveries_pending` have data. In the cluster: `kubectl -n monitoring get pods` (the operator, kube-state-metrics, node-exporter and
+   `monitoring-alloy-metrics-0`) are ready. The Usage page of Grafana Cloud should stay well under 10,000 series.
+   **Logs**: Explore, data source `grafanacloud-<stack>-logs`, `{namespace="application"}` shows the lines of identity, gatekeeper, courier and dictionary; the labels are
+   `namespace`, `pod`, `container`, `job` (`namespace/workload`), `service_name`. Check the volume on the Loki usage page (GB/day, it must extrapolate under 50 GB a month): the scope
+   (`alloy_logs_exclude_namespaces`) is the first lever, a chatty service is excluded or gets a drop rule (`logProcessingStages`). Logs leave the cluster and may hold personal data
+   (e-mail addresses in identity logs): read the lines of identity and courier before turning logs on, and add a redaction stage if needed.
+6. **Alerts and dashboards**: run `scripts/load-grafana.sh` once by hand (below); from then on merging a change under `monitoring/` publishes it.
+7. **Notifications** (Grafana Cloud > Alerting, not in git, independent of courier so an outage of the monitored system does not silence its own alerts):
+   a contact point `email` (your address); a contact point `telegram` with a **new bot and a new chat made for alerts** (BotFather token and chat id stay in Grafana Cloud;
+   not the bot of courier or bvchain); a notification policy on the `severity` label every rule carries: `critical` goes to telegram + email, `warning` to email only,
+   grouped by `alertname` and `namespace`, a repeat interval of several hours and a short group wait. Press **Test** on each contact point.
+
+### Publish alert rules and dashboards
+
+`monitoring/` holds the rules (`rules/<name>.yaml`) and dashboards (`dashboards/<name>.json`), see `monitoring/README.md`. One script publishes both:
+
+```bash
+export GRAFANA_RULER_URL=https://prometheus-prod-NN-<region>.grafana.net GRAFANA_INSTANCE_ID=<instance ID> GRAFANA_RULES_TOKEN=<rules-admin>
+export GRAFANA_URL=https://<stack>.grafana.net GRAFANA_DASHBOARDS_TOKEN=<dashboards-admin>
+make load-grafana ARGS=--dry-run     # what would change
+make load-grafana                    # publish
+```
+
+It needs `mimirtool`, `curl` and `jq`, refuses to run when a variable is missing, and only creates and updates (a removed file is not removed from Grafana).
+Once the GitHub environment `monitoring` exists (variables `GRAFANA_URL`, `GRAFANA_RULER_URL`, `GRAFANA_INSTANCE_ID`; secrets `GRAFANA_RULES_TOKEN`,
+`GRAFANA_RULES_READ_TOKEN`, `GRAFANA_DASHBOARDS_TOKEN`), the Monitoring workflow does it: a pull request is validated and gets a comment with the diff, a merge to
+`main` publishes (one at a time), and a weekly job reports hand edits made in Grafana. A required reviewer on the environment would gate the diff jobs too;
+if the tokens held by GitHub are not acceptable, leave the environment out and run the script by hand. They can change monitoring but nothing in the cluster.
+
+### Upgrading the chart, adding a service
+
+- Chart: read the changelog of the new version, `helm show values grafana/k8s-monitoring --version X` against `values.yaml.j2`, render and check with `helm template`, change
+  `alloy_chart_version`, `make check TAGS=alloy`, deploy.
+- Service: see the three lines above. The scrape annotations come from the chart (`go-application` `metrics.enabled`), not from per-service values.
+
+### Cost and cardinality
+
+Logs: the free tier is about 50 GB a month, kept 14 days. Estimate from `kubectl logs --since=1h` of the busiest pods before turning logs on, and watch the Loki usage page afterwards.
+
+kube-state-metrics and node-exporter are the bulk of the series (default allow lists), then 8 histogram buckets x methods x services. If the Usage page nears the limit, drop `grpc_method`
+from the histograms in `gocommon/metrics` (keep it on the counters) or add `excludeMetrics` in `values.yaml.j2`. Every label of an application metric must come from a fixed set
+(see `gocommon/README.md`).
+
 ## Other roles
 
 | Role | Purpose | Main variables |
@@ -865,6 +964,7 @@ an empty list removes the block. Re-enabling the MicroK8s `dns` add-on resets th
 | `argocd` | Install ArgoCD (pinned manifest), its ingress, optional local users (`argocd_users`), repositories and root applications | `argocd_version`, `argocd_ingress_host`, `argocd_external_url` |
 | `coredns` | Static host names in the CoreDNS Corefile (for example the external PostgreSQL and Redis behind the mm-deploy `ExternalName` Services), then a CoreDNS restart | `coredns_hosts` |
 | `reloader` | Stakater Reloader (Helm) | `reloader_chart_version` |
+| `alloy` | Grafana Alloy (chart `grafana/k8s-monitoring`): metrics of the cluster and of every application to Grafana Cloud. See [Monitoring](#monitoring) | `alloy_chart_version`, `alloy_remote_write_url`, `alloy_cluster_name`, `alloy_scrape_interval` |
 | `application-pvc` | PersistentVolumeClaims for applications: the list `application_pvcs` (`application-pvc` 1Gi and `dictionary-files` 5Gi, the image and audio store the dictionary chart mounts). They live outside ArgoCD, so deleting an Application keeps the data; run tag `pvc` before the first deploy, or the pod stays `Pending`. ReadWriteOnce hostpath only works on a one-node cluster | `application_pvcs` (`name`, `namespace`, `storage`, `storage_class`, `access_modes`), `application_pvcs_absent` (names to delete) |
 | `k8s-secrets` | Create, replace, merge-patch and delete Kubernetes Secrets | `k8s_secrets`, `vault_k8s_secrets` |
 | `vault` | HashiCorp Vault and External Secrets Operator. Off unless `vault_enabled: true` | `vault_ingress_host`, `vault_dev_mode`, `eso_chart_version` |

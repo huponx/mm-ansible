@@ -1,0 +1,92 @@
+---
+- name: Require the Grafana Cloud remote write URL
+  ansible.builtin.assert:
+    that: alloy_remote_write_url | length > 0
+    fail_msg: "alloy_remote_write_url must be set (inventories/production/group_vars/all/alloy.yml)"
+
+- name: Require the Grafana Cloud Loki URL
+  ansible.builtin.assert:
+    that: alloy_loki_url | length > 0
+    fail_msg: "alloy_loki_url must be set when alloy_logs_enabled (inventories/production/group_vars/all/alloy.yml)"
+  when: alloy_logs_enabled
+
+# The Secret holds the credentials: this role never sees them, the k8s-secrets role makes it (run it first).
+- name: Check that the Grafana Cloud Secret exists
+  ansible.builtin.command: >-
+    microk8s kubectl get secret {{ alloy_secret_name }} -n {{ alloy_namespace }}
+  register: alloy_secret
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Require the Grafana Cloud Secret
+  ansible.builtin.assert:
+    that: alloy_secret.rc == 0
+    fail_msg: >-
+      Secret {{ alloy_namespace }}/{{ alloy_secret_name }} is missing: add the vault entry
+      monitoring-grafana-cloud and run `make deploy TAGS=secrets` first (README, "Monitoring")
+
+# A missing key would only show as an error in the Alloy logs: stop here with a clear message.
+- name: Read the Loki user ID key of the Secret
+  ansible.builtin.command: >-
+    microk8s kubectl get secret {{ alloy_secret_name }} -n {{ alloy_namespace }}
+    -o jsonpath='{.data.{{ alloy_logs_username_key }}}'
+  register: alloy_logs_key
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true
+  when: alloy_logs_enabled
+
+- name: Require the Loki user ID key of the Secret
+  ansible.builtin.assert:
+    that: alloy_logs_key.stdout | length > 0
+    fail_msg: >-
+      Secret {{ alloy_namespace }}/{{ alloy_secret_name }} has no key {{ alloy_logs_username_key }} (the Loki user ID):
+      add it under monitoring-grafana-cloud in the vault and run `make deploy TAGS=secrets` first (README, "Monitoring")
+  when: alloy_logs_enabled
+
+# ── Helm repo ─────────────────────────────────────────────────────────────────
+- name: Add Grafana Helm repo
+  ansible.builtin.shell: >
+    microk8s helm3 repo add {{ alloy_helm_repo_name }} {{ alloy_helm_repo_url }}
+  register: alloy_repo_add
+  changed_when: "'already exists' not in alloy_repo_add.stdout"
+  failed_when: alloy_repo_add.rc != 0 and 'already exists' not in alloy_repo_add.stdout
+
+- name: Update Helm repos
+  ansible.builtin.shell: microk8s helm3 repo update
+  changed_when: false
+
+# ── Values (no secret in it) ──────────────────────────────────────────────────
+- name: Render the chart values
+  ansible.builtin.template:
+    src: values.yaml.j2
+    dest: /tmp/alloy-values.yaml
+    mode: "0644"
+
+# ── Install / upgrade ─────────────────────────────────────────────────────────
+- name: Install / upgrade the monitoring chart via Helm
+  ansible.builtin.shell: >
+    microk8s helm3 upgrade --install {{ alloy_helm_release }}
+    {{ alloy_chart }}
+    --version {{ alloy_chart_version }}
+    --namespace {{ alloy_namespace }}
+    --create-namespace
+    -f /tmp/alloy-values.yaml
+    --wait --timeout {{ alloy_wait_timeout }}s
+  register: alloy_install
+  changed_when: "'has been upgraded' in alloy_install.stdout or 'has been deployed' in alloy_install.stdout"
+
+# The chart only creates the Alloy resource; its operator makes the StatefulSet after helm returns.
+- name: Wait for the Alloy collector
+  ansible.builtin.shell: >-
+    for i in $(seq 1 60); do
+      microk8s kubectl -n {{ alloy_namespace }} get statefulset {{ alloy_helm_release }}-alloy-metrics >/dev/null 2>&1 && break;
+      sleep 5;
+    done;
+    microk8s kubectl -n {{ alloy_namespace }} rollout status statefulset/{{ alloy_helm_release }}-alloy-metrics
+    --timeout={{ alloy_wait_timeout }}s
+  args:
+    executable: /bin/bash
+  changed_when: false

@@ -8,7 +8,7 @@ LOAD_ENV = if [ -f .env ]; then set -a; . ./.env; set +a; fi
 TAG_ARG = $(if $(TAGS),--tags $(TAGS),)
 LIMIT_ARG = $(if $(LIMIT),--limit $(LIMIT),)
 
-.PHONY: help deps lint syntax check deploy vault-edit vault-view vault-encrypt identity-secrets vapid-keys
+.PHONY: help deps lint load-grafana syntax check deploy vault-edit vault-view vault-encrypt identity-secrets vapid-keys
 
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -17,9 +17,13 @@ deps: ## Install Python and Galaxy dependencies
 	pip install -r requirements.txt
 	ansible-galaxy collection install -r requirements.yml
 
-lint: ## yamllint + ansible-lint
+lint: ## yamllint + ansible-lint + the rules and dashboards of monitoring/
 	yamllint .
 	ansible-lint
+	scripts/check-monitoring.sh
+
+load-grafana: ## Publish monitoring/ to Grafana Cloud (tokens from the environment), e.g. make load-grafana ARGS=--dry-run
+	scripts/load-grafana.sh $(ARGS)
 
 syntax: ## Syntax check (needs ANSIBLE_HOST to be set only for inventory parsing)
 	@$(LOAD_ENV); ANSIBLE_HOST=$${ANSIBLE_HOST:-example.invalid} ansible-playbook $(PLAYBOOK) --syntax-check

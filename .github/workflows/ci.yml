@@ -34,6 +34,9 @@ jobs:
       - name: Self test of the one-shot cleanup script
         run: bash .github/scripts/tests/run.sh
 
+      - name: Self test of the deploy tag plan
+        run: bash .github/scripts/tests/deploy-tags.sh
+
   # Picks what the PR would deploy after the merge (same script as Deploy), so the dry run covers exactly that.
   plan:
     name: plan (what this PR deploys)
