@@ -42,9 +42,6 @@ flowchart LR
 | `.github/workflows/ci.yml` | Pull requests: lint, syntax check, then a dry run with diff of what the PR deploys (same tag plan as the deploy) |
 | `.github/workflows/drift.yml` | Every Monday (and by hand): a full dry run, to see drift between the server and the repository |
 | `.github/workflows/deploy.yml` | Push to `main` or manual run: deploy |
-| `.github/workflows/monitoring.yml`, `monitoring-drift.yml` | `monitoring/` changes: validate, diff on the pull request, publish to Grafana Cloud on merge; weekly drift check (see [Monitoring](#monitoring)) |
-| `monitoring/` | Alert rules and dashboards published to Grafana Cloud (`monitoring/README.md`) |
-| `scripts/load-grafana.sh` | Publishes `monitoring/` (idempotent, `--dry-run`), see [Monitoring](#monitoring) |
 | `huponx/actions` `ansible-setup` | Shared setup action (lives in the `actions` repo, used as `@v1`): Python, collections, SSH, vault file |
 | `Makefile` | Short commands, see `make help` |
 
@@ -326,7 +323,7 @@ make lint                           # yamllint + ansible-lint
 | Changed files | Deploys |
 |---|---|
 | `roles/<role>/**` or `group_vars/all/<role>*.yml` of `microk8s`, `argocd`, `reloader`, `application-pvc` (tag `pvc`), `k8s-secrets` (tag `secrets`), `alloy` (tag `alloy`), `coredns`, `vault`, `postgres`, `redis`, `common`, `backup` | only the tags of those components, for example `argocd` |
-| docs (`*.md`), `.github/**`, `scripts/**`, `monitoring/**` (published by the Monitoring workflow instead), `Makefile`, lint configs, `requirements.txt`, `.env.example` | nothing: the deploy job and its approval are skipped |
+| docs (`*.md`), `.github/**`, `scripts/**`, `Makefile`, lint configs, `requirements.txt`, `.env.example` | nothing: the deploy job and its approval are skipped |
 | anything else (`playbooks/`, `inventories/**/hosts.ini`, `ansible.cfg`, `requirements.yml`, a new role) | everything |
 
 So bumping `argocd_version` in `argocd.yml` deploys only `argocd`. **Actions, Deploy, Run workflow** always uses its own `tags` input (empty = everything).
@@ -876,28 +873,28 @@ flowchart LR
   alloy -->|remote write| gc[(Grafana Cloud Prometheus)]
   logs[Pod logs, all namespaces but the system ones] --> alloy
   alloy -->|push| loki[(Grafana Cloud Loki)]
-  git[monitoring/ in git] -->|merge: load-grafana.sh| gc
+  git[mm-monitoring repo] -->|merge: publish rules and dashboards| gc
   gc --> alerts[Alert rules] --> notif[email + Telegram]
 ```
 
 **A new service is monitored by adding three lines, not by editing the platform:** `metrics.NewRPC(reg)` and `WithMetrics` in its code
 (`gocommon/README.md`), `application.metrics.enabled: true` in its chart (`go-application` >= 1.4.0), and optionally its own
-`monitoring/rules/<service>.yaml` and `monitoring/dashboards/<service>.json` if it has metrics of its own. Alloy needs no change.
+`rules/<service>.yaml` and `dashboards/<service>.json` in the **mm-monitoring** repository if it has metrics of its own. Alloy needs no change.
+
+The alert rules and dashboards live in **mm-monitoring** (their own repository and lifecycle: Grafana Cloud, no server access). They depend on the metric and label names
+Alloy produces (`job`, `namespace`, `pod`, `kube_*`, `grpc_*`): a change to the agent values (relabeling, `excludeMetrics`) needs a matching pull request there.
 
 ### Set it up (once)
 
 1. **Grafana Cloud** (grafana.com, your stack). Note the *remote write URL* (`https://prometheus-prod-NN-<region>.grafana.net/api/prom/push`),
-   the *instance ID* (its username), the Loki *URL* (stack > Loki > Details, `https://logs-prod-NNN.grafana.net/loki/api/v1/push`) and *user ID*, and the *ruler URL* (`https://prometheus-prod-NN-<region>.grafana.net`, Prometheus > Details). Create these
-   credentials, none shared (four, the last three are for publishing alerts and dashboards):
+   the *instance ID* (its username), the Loki *URL* (stack > Loki > Details, `https://logs-prod-NNN.grafana.net/loki/api/v1/push`) and *user ID* . Create this
+   credential (the tokens that publish alerts and dashboards are created in mm-monitoring, see its `SETUP.md`):
 
    | Name | Kind and scope | Where it lives |
    |---|---|---|
    | `alloy-<cluster>` | Access Policy, scopes `metrics:write` and `logs:write` only | the vault (below), then the cluster Secret |
-   | `rules-admin` | Access Policy, `rules:read` + `rules:write` | your machine and the GitHub environment `monitoring` (secret `GRAFANA_RULES_TOKEN`) |
-   | `rules-read` | Access Policy, `rules:read` only | the GitHub environment (secret `GRAFANA_RULES_READ_TOKEN`: pull request diffs, drift) |
-   | `dashboards-admin` | Service account of the stack's Grafana, role Editor, token `glsa_...` | your machine and the GitHub environment (secret `GRAFANA_DASHBOARDS_TOKEN`) |
 
-   The last three never go into git or the cluster: the agent token is the only credential in the cluster, and it can only write metrics and logs.
+   The agent token is the only Grafana credential in the cluster, and it can only write metrics and logs.
 2. **Vault and Secret**: `make vault-edit F=k8s_secrets_vault.yml` and add
    ```yaml
    vault_k8s_secrets:
@@ -919,28 +916,8 @@ flowchart LR
    `namespace`, `pod`, `container`, `job` (`namespace/workload`), `service_name`. Check the volume on the Loki usage page (GB/day, it must extrapolate under 50 GB a month): the scope
    (`alloy_logs_exclude_namespaces`) is the first lever, a chatty service is excluded or gets a drop rule (`logProcessingStages`). Logs leave the cluster and may hold personal data
    (e-mail addresses in identity logs): read the lines of identity and courier before turning logs on, and add a redaction stage if needed.
-6. **Alerts and dashboards**: run `scripts/load-grafana.sh` once by hand (below); from then on merging a change under `monitoring/` publishes it.
-7. **Notifications** (Grafana Cloud > Alerting, not in git, independent of courier so an outage of the monitored system does not silence its own alerts):
-   a contact point `email` (your address); a contact point `telegram` with a **new bot and a new chat made for alerts** (BotFather token and chat id stay in Grafana Cloud;
-   not the bot of courier or bvchain); a notification policy on the `severity` label every rule carries: `critical` goes to telegram + email, `warning` to email only,
-   grouped by `alertname` and `namespace`, a repeat interval of several hours and a short group wait. Press **Test** on each contact point.
-
-### Publish alert rules and dashboards
-
-`monitoring/` holds the rules (`rules/<name>.yaml`) and dashboards (`dashboards/<name>.json`), see `monitoring/README.md`. One script publishes both:
-
-```bash
-export GRAFANA_RULER_URL=https://prometheus-prod-NN-<region>.grafana.net GRAFANA_INSTANCE_ID=<instance ID> GRAFANA_RULES_TOKEN=<rules-admin>
-export GRAFANA_URL=https://<stack>.grafana.net GRAFANA_DASHBOARDS_TOKEN=<dashboards-admin>
-make load-grafana ARGS=--dry-run     # what would change
-make load-grafana                    # publish
-```
-
-It needs `mimirtool`, `curl` and `jq`, refuses to run when a variable is missing, and only creates and updates (a removed file is not removed from Grafana).
-Once the GitHub environment `monitoring` exists (variables `GRAFANA_URL`, `GRAFANA_RULER_URL`, `GRAFANA_INSTANCE_ID`; secrets `GRAFANA_RULES_TOKEN`,
-`GRAFANA_RULES_READ_TOKEN`, `GRAFANA_DASHBOARDS_TOKEN`), the Monitoring workflow does it: a pull request is validated and gets a comment with the diff, a merge to
-`main` publishes (one at a time), and a weekly job reports hand edits made in Grafana. A required reviewer on the environment would gate the diff jobs too;
-if the tokens held by GitHub are not acceptable, leave the environment out and run the script by hand. They can change monitoring but nothing in the cluster.
+6. **Alerts, dashboards and notifications**: published from the **mm-monitoring** repository (its README and `SETUP.md`: tokens, GitHub environment, first publish,
+   contact points and the `severity` notification policy).
 
 ### Upgrading the chart, adding a service
 
