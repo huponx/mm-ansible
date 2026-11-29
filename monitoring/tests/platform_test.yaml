@@ -1,0 +1,131 @@
+# promtool test rules monitoring/tests/platform_test.yaml
+# The resource alerts fire only where a limit exists and the use is near it; an HPA fires only at its maximum.
+rule_files:
+  - ../rules/platform.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # memory: 95% of the limit fires, 50% and a container without a limit do not
+  - interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{namespace="application",pod="near",container="app"}'
+        values: '95000000x30'
+      - series: 'kube_pod_container_resource_limits{namespace="application",pod="near",container="app",resource="memory"}'
+        values: '100000000x30'
+      - series: 'container_memory_working_set_bytes{namespace="application",pod="half",container="app"}'
+        values: '50000000x30'
+      - series: 'kube_pod_container_resource_limits{namespace="application",pod="half",container="app",resource="memory"}'
+        values: '100000000x30'
+      - series: 'container_memory_working_set_bytes{namespace="application",pod="nolimit",container="app"}'
+        values: '990000000x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: PodNearResourceLimit
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              resource: memory
+              namespace: application
+              pod: near
+              container: app
+            exp_annotations:
+              summary: "application/near (app) uses 95% of its memory limit"
+              description: "An OOM kill is near. Raise the limit in the chart (application.deployment.container.resources) or find the leak."
+
+  # CPU throttling: 30% of the periods throttled with a CPU limit fires; 10% does not; no limit does not
+  - interval: 1m
+    input_series:
+      - series: 'container_cpu_cfs_throttled_periods_total{namespace="application",pod="hot",container="app"}'
+        values: '0+3x30'
+      - series: 'container_cpu_cfs_periods_total{namespace="application",pod="hot",container="app"}'
+        values: '0+10x30'
+      - series: 'kube_pod_container_resource_limits{namespace="application",pod="hot",container="app",resource="cpu"}'
+        values: '0.2x30'
+      - series: 'container_cpu_cfs_throttled_periods_total{namespace="application",pod="calm",container="app"}'
+        values: '0+1x30'
+      - series: 'container_cpu_cfs_periods_total{namespace="application",pod="calm",container="app"}'
+        values: '0+10x30'
+      - series: 'kube_pod_container_resource_limits{namespace="application",pod="calm",container="app",resource="cpu"}'
+        values: '0.2x30'
+      - series: 'container_cpu_cfs_throttled_periods_total{namespace="application",pod="nolimit",container="app"}'
+        values: '0+9x30'
+      - series: 'container_cpu_cfs_periods_total{namespace="application",pod="nolimit",container="app"}'
+        values: '0+10x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: PodNearResourceLimit
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              resource: cpu
+              namespace: application
+              pod: hot
+              container: app
+            exp_annotations:
+              summary: "application/hot (app) is CPU throttled in 30% of the periods"
+
+  # autoscaler: at the maximum for 15 minutes fires, below it does not
+  - interval: 1m
+    input_series:
+      - series: 'kube_horizontalpodautoscaler_status_current_replicas{namespace="application",horizontalpodautoscaler="courier-worker"}'
+        values: '4x30'
+      - series: 'kube_horizontalpodautoscaler_spec_max_replicas{namespace="application",horizontalpodautoscaler="courier-worker"}'
+        values: '4x30'
+      - series: 'kube_horizontalpodautoscaler_status_current_replicas{namespace="application",horizontalpodautoscaler="identity"}'
+        values: '2x30'
+      - series: 'kube_horizontalpodautoscaler_spec_max_replicas{namespace="application",horizontalpodautoscaler="identity"}'
+        values: '4x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AutoscalerAtMax
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: AutoscalerAtMax
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: application
+              horizontalpodautoscaler: courier-worker
+            exp_annotations:
+              summary: "application/courier-worker has been at its maximum of replicas for 15 minutes"
+              description: "Raise autoscaling.maxReplicas in the chart if the load is real."
+
+  # a scrape target that stays down fires ServiceDown; a failed Job fires JobFailed unless a later pod succeeded
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="application",job="identity",pod="identity-1",instance="10.0.0.1:9100"}'
+        values: '0x30'
+      - series: 'up{namespace="application",job="courier",pod="courier-1",instance="10.0.0.2:9100"}'
+        values: '1x30'
+      - series: 'kube_job_status_failed{namespace="application",job_name="bvchain-1"}'
+        values: '1x30'
+      - series: 'kube_job_status_succeeded{namespace="application",job_name="bvchain-1"}'
+        values: '0x30'
+      - series: 'kube_job_status_failed{namespace="application",job_name="bvreport-1"}'
+        values: '1x30'
+      - series: 'kube_job_status_succeeded{namespace="application",job_name="bvreport-1"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: application
+              job: identity
+              pod: identity-1
+              instance: 10.0.0.1:9100
+            exp_annotations:
+              summary: "identity (identity-1) is not answering its scrapes"
+              description: "namespace application, instance 10.0.0.1:9100. Check the pod (kubectl -n application describe pod identity-1) and its logs."
+      - eval_time: 10m
+        alertname: JobFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: application
+              job_name: bvchain-1
+            exp_annotations:
+              summary: "Job application/bvchain-1 failed"
+              description: "Look at its pods: kubectl -n application logs job/bvchain-1. The alert ends when the Job is deleted or a later run replaces it."

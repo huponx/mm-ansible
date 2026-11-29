@@ -1,0 +1,148 @@
+# Platform alerts: every one is written over labels (job, namespace, pod, route, grpc_service ...), never over a service
+# name, so a service is covered as soon as its pods are scraped. Loaded into Grafana Cloud by scripts/load-grafana.sh.
+# `severity` routes the notification (Grafana Cloud > Alerting > Notification policies): critical -> telegram + email,
+# warning -> email. Thresholds are a starting point: tune them to the traffic.
+groups:
+  - name: platform-availability
+    rules:
+      # a scrape target does not answer: the pod is down, crash looping, or its metrics port is closed.
+      # An unready pod is scraped too (onlyScrapeReadyPods: false), so this fires instead of the series vanishing.
+      - alert: ServiceDown
+        expr: up == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.job }} ({{ $labels.pod }}) is not answering its scrapes"
+          description: "namespace {{ $labels.namespace }}, instance {{ $labels.instance }}. Check the pod (kubectl -n {{ $labels.namespace }} describe pod {{ $labels.pod }}) and its logs."
+
+      - alert: PodNotReady
+        expr: |
+          (kube_pod_status_ready{condition="false"} == 1)
+            and on (namespace, pod) (kube_pod_status_phase{phase=~"Pending|Running|Unknown"} == 1)
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.pod }} has not been ready for 15 minutes"
+
+      - alert: PodRestarting
+        expr: increase(kube_pod_container_status_restarts_total[30m]) > 2
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.container }}) restarted {{ $value | printf \"%.0f\" }} times in 30 minutes"
+
+      # kube_job_status_failed also counts the pods that failed before a retry succeeded: only a Job that has not
+      # succeeded is a failure. Covers the one-shot and scheduled jobs (bvchain, bvreport, the migrations).
+      - alert: JobFailed
+        expr: |
+          (kube_job_status_failed > 0)
+            unless on (namespace, job_name) (kube_job_status_succeeded > 0)
+        labels: {severity: critical}
+        annotations:
+          summary: "Job {{ $labels.namespace }}/{{ $labels.job_name }} failed"
+          description: "Look at its pods: kubectl -n {{ $labels.namespace }} logs job/{{ $labels.job_name }}. The alert ends when the Job is deleted or a later run replaces it."
+
+  - name: platform-requests
+    rules:
+      # more than 5% of the gRPC calls a service handled ended with a server side error (with some traffic)
+      - alert: GRPCErrorRatioHigh
+        expr: |
+          sum by (namespace, job, grpc_service) (rate(grpc_server_handled_total{grpc_code=~"Unknown|Internal|Unavailable|DataLoss|DeadlineExceeded"}[5m]))
+            / sum by (namespace, job, grpc_service) (rate(grpc_server_handled_total[5m])) > 0.05
+          and sum by (namespace, job, grpc_service) (rate(grpc_server_handled_total[5m])) > 0.05
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.grpc_service }} ({{ $labels.job }}): {{ $value | humanizePercentage }} of the gRPC calls fail on the server"
+
+      # p95 above 5 s; a long running stream would be counted here too, keep such a method out in the service's own rules
+      - alert: GRPCLatencyHigh
+        expr: |
+          histogram_quantile(0.95, sum by (namespace, job, grpc_service, le) (rate(grpc_server_handling_seconds_bucket[5m]))) > 5
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.grpc_service }} ({{ $labels.job }}): p95 latency is {{ $value | humanizeDuration }}"
+
+      # The services (http_requests_total, per route template) and the ingress controller (per host: the API host and
+      # every web app) share this alert; one of {{ $labels.route }} or {{ $labels.host }} is set.
+      - alert: HTTP5xxRatioHigh
+        expr: |
+          (
+            sum by (namespace, job, route) (rate(http_requests_total{status=~"5.."}[5m]))
+              / sum by (namespace, job, route) (rate(http_requests_total[5m])) > 0.05
+            and sum by (namespace, job, route) (rate(http_requests_total[5m])) > 0.05
+          )
+          or
+          (
+            sum by (host) (rate(nginx_ingress_controller_requests{status=~"5.."}[5m]))
+              / sum by (host) (rate(nginx_ingress_controller_requests[5m])) > 0.05
+            and sum by (host) (rate(nginx_ingress_controller_requests[5m])) > 0.05
+          )
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the HTTP requests to {{ $labels.host }}{{ $labels.job }} {{ $labels.route }} are 5xx"
+
+  - name: platform-resources
+    rules:
+      - alert: PodNearResourceLimit
+        # memory working set above 90% of the container limit; a container without a limit has no series on the right
+        # side of the division, so it is not covered
+        expr: |
+          max by (namespace, pod, container) (container_memory_working_set_bytes{container!="", container!="POD"})
+            / on (namespace, pod, container)
+          max by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory"}) > 0.9
+        for: 15m
+        labels: {severity: warning, resource: memory}
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.container }}) uses {{ $value | humanizePercentage }} of its memory limit"
+          description: "An OOM kill is near. Raise the limit in the chart (application.deployment.container.resources) or find the leak."
+
+      - alert: PodNearResourceLimit
+        # more than 25% of the CPU periods were throttled; only containers that have a CPU limit
+        expr: |
+          (
+            sum by (namespace, pod, container) (rate(container_cpu_cfs_throttled_periods_total{container!="", container!="POD"}[5m]))
+              / sum by (namespace, pod, container) (rate(container_cpu_cfs_periods_total{container!="", container!="POD"}[5m])) > 0.25
+          )
+          and on (namespace, pod, container) max by (namespace, pod, container) (kube_pod_container_resource_limits{resource="cpu"})
+        for: 15m
+        labels: {severity: warning, resource: cpu}
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.container }}) is CPU throttled in {{ $value | humanizePercentage }} of the periods"
+
+      # the autoscaler has no room left: more load would be queued
+      - alert: AutoscalerAtMax
+        expr: |
+          kube_horizontalpodautoscaler_status_current_replicas
+            >= on (namespace, horizontalpodautoscaler) kube_horizontalpodautoscaler_spec_max_replicas
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.horizontalpodautoscaler }} has been at its maximum of replicas for 15 minutes"
+          description: "Raise autoscaling.maxReplicas in the chart if the load is real."
+
+  - name: platform-nodes
+    rules:
+      - alert: NodeDiskFilling
+        expr: |
+          (
+            node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|overlay|squashfs|vfat|fuse.*"} / node_filesystem_size_bytes{fstype!~"tmpfs|ramfs|overlay|squashfs|vfat|fuse.*"} < 0.15
+            and predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|overlay|squashfs|vfat|fuse.*"}[6h], 24 * 3600) < 0
+          )
+          or
+          (
+            node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|overlay|squashfs|vfat|fuse.*"} / node_filesystem_size_bytes{fstype!~"tmpfs|ramfs|overlay|squashfs|vfat|fuse.*"} < 0.05
+          )
+        for: 30m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.instance }} {{ $labels.mountpoint }}: {{ $value | humanizePercentage }} free and filling"
+          description: "Under 15% free and full within a day at this rate, or under 5% free."
+
+      - alert: NodeMemoryHigh
+        expr: 1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes > 0.9
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.instance }}: {{ $value | humanizePercentage }} of the memory is in use"
