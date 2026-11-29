@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Self test of deploy-tags.sh: which changed files deploy what. The cases that matter most: a change under monitoring/
-# deploys nothing (the files are published to Grafana by the monitoring workflow, not to the server), and the alloy role
-# deploys only its tag instead of falling into "everything".
+# Self test of deploy-tags.sh: which changed files deploy what. The cases that matter most: a change to docs, CI or
+# scripts deploys nothing, and the alloy role deploys only its tag instead of falling into "everything".
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 script="$here/../deploy-tags.sh"
@@ -20,12 +19,10 @@ expect() {
   fi
 }
 
-expect "none/" monitoring/rules/platform.yaml
-expect "none/" monitoring/dashboards/platform.json monitoring/README.md
-expect "none/" scripts/load-grafana.sh .github/workflows/monitoring.yml
+expect "none/" README.md .github/workflows/ci.yml scripts/gen-vapid-keys.sh
 expect "tags/alloy" roles/alloy/templates/values.yaml.j2
 expect "tags/alloy" inventories/production/group_vars/all/alloy.yml
-expect "tags/alloy" roles/alloy/tasks/main.yml monitoring/rules/courier.yaml
+expect "tags/alloy" roles/alloy/tasks/main.yml README.md
 expect "tags/alloy,secrets" inventories/production/group_vars/all/k8s_secrets.yml roles/alloy/defaults/main.yml
 expect "tags/argocd" roles/argocd/tasks/main.yml
 expect "all/" playbooks/cluster.yml
