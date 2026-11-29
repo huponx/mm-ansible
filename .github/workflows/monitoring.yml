@@ -115,6 +115,9 @@ jobs:
       GRAFANA_INSTANCE_ID: ${{ vars.GRAFANA_INSTANCE_ID }}
       GRAFANA_RULES_TOKEN: ${{ secrets.GRAFANA_RULES_TOKEN }}
       GRAFANA_DASHBOARDS_TOKEN: ${{ secrets.GRAFANA_DASHBOARDS_TOKEN }}
+      # optional: empty = the script's default folder (platform / Platform)
+      GRAFANA_FOLDER_UID: ${{ vars.GRAFANA_FOLDER_UID }}
+      GRAFANA_FOLDER_TITLE: ${{ vars.GRAFANA_FOLDER_TITLE }}
     steps:
       - uses: actions/checkout@v5
 
