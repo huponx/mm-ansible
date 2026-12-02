@@ -8,8 +8,8 @@
 # password of the first admin, read by the identity setup Job; it must be changed at the first sign in) and
 # gatekeeper-client (client secret of gatekeeper, set on the client by the same Job) and dictionary-client
 # (client secret of dictionary, which calls identity on behalf of the user) and courier-client (client secret of
-# courier, which resolves users and registers its permissions with identity) and workspace-client and finance-client
-# (client secrets of the workspace and finance services: they register their permissions with identity, finance also
+# courier, which resolves users and registers its permissions with identity) and workspace-client, finance-client and billing-client
+# (client secrets of the workspace, finance and billing services: they register their permissions with identity, finance also
 # exchanges tokens for the workspace service). The VAPID key of Web Push is made apart:
 # `go run ./cmd/courierctl vapid` in courier (README of courier, "Browser notifications").
 # Run it again only to ROTATE: new MFA keys must be PREPENDED to the old ones (README, "Identity and gatekeeper secrets").
@@ -25,6 +25,7 @@ dict_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 courier_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 workspace_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 finance_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
+billing_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 
 echo "# Add under vault_k8s_secrets: in k8s_secrets_vault.yml (kid k1, set IDENTITY_SIGNING_KEY_ID in mm-deploy to match)"
 echo "  application-identity-signing-key:"
@@ -46,3 +47,5 @@ echo "  application-workspace-client:"
 echo "    secret: \"$workspace_client\""
 echo "  application-finance-client:"
 echo "    secret: \"$finance_client\""
+echo "  application-billing-client:"
+echo "    secret: \"$billing_client\""
