@@ -8,9 +8,9 @@
 # password of the first admin, read by the identity setup Job; it must be changed at the first sign in) and
 # gatekeeper-client (client secret of gatekeeper, set on the client by the same Job) and dictionary-client
 # (client secret of dictionary, which calls identity on behalf of the user) and courier-client (client secret of
-# courier, which resolves users and registers its permissions with identity) and workspace-client, finance-client, billing-client and calendar-client
+# courier, which resolves users and registers its permissions with identity) and workspace-client, finance-client, billing-client, calendar-client and integration-client
 # (client secrets of the workspace, finance, billing and calendar services: they register their permissions with identity, finance also
-# exchanges tokens for the workspace service). The VAPID key of Web Push is made apart:
+# exchanges tokens for the workspace service), plus integration-credential-key (encrypts the provider credentials of the integration service). The VAPID key of Web Push is made apart:
 # `go run ./cmd/courierctl vapid` in courier (README of courier, "Browser notifications").
 # Run it again only to ROTATE: new MFA keys must be PREPENDED to the old ones (README, "Identity and gatekeeper secrets").
 set -euo pipefail
@@ -25,6 +25,8 @@ dict_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 courier_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 workspace_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 finance_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
+integration_credential="k1:$(openssl rand -base64 32)"
+integration_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 billing_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 calendar_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 
@@ -50,5 +52,9 @@ echo "  application-finance-client:"
 echo "    secret: \"$finance_client\""
 echo "  application-billing-client:"
 echo "    secret: \"$billing_client\""
+echo "  application-integration-client:"
+echo "    secret: \"$integration_client\""
+echo "  application-integration-credential-key:"
+echo "    keys: \"$integration_credential\"    # losing it makes every stored provider credential unreadable; to rotate PREPEND a new key"
 echo "  application-calendar-client:"
 echo "    secret: \"$calendar_client\""
