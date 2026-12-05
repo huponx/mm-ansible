@@ -201,9 +201,10 @@
       changed_when: true
       tags: [split_db_freeze, never]
 
-    # A Helm parameter of the Application wins over valuesObject; the chart lets replicas: 0 win over the HPA. The root
-    # (paused above) would remove it again, and does so on purpose at unfreeze. kubectl instead of the argocd CLI: the
-    # CLI is not installed on the server, an Application is a plain custom resource.
+    # Through valuesObject, NOT a Helm parameter: the chart renders replicas only when the value is a float64
+    # (kindIs "float64"), which a number of a values file is and the int64 of `--set` / an ArgoCD parameter is not, so a
+    # parameter leaves the Deployment as it is while ArgoCD says Synced. replicas: 0 wins over the HPA in the chart.
+    # kubectl instead of the argocd CLI: the CLI is not installed on the server, an Application is a plain custom resource.
     - name: Set replicas=0 on every writer (ArgoCD applies it itself; HPA does not fight a replicas of 0)
       ansible.builtin.command:
         argv:
@@ -217,7 +218,7 @@
           - --type
           - merge
           - -p
-          - '{"spec":{"source":{"helm":{"parameters":[{"name":"application.deployment.replicas","value":"0"}]}}}}'
+          - '{"spec":{"source":{"helm":{"parameters":null,"valuesObject":{"application":{"deployment":{"replicas":0}}}}}}}'
       loop: "{{ split_db_apps }}"
       changed_when: true
       tags: [split_db_freeze, never]
@@ -319,6 +320,37 @@
       changed_when: true
       tags: [split_db_unfreeze, never]
 
+    - name: Wait until the root has read the merged commit and is Synced
+      ansible.builtin.shell: |
+        microk8s kubectl -n argocd get application {{ split_db_root_app }} \
+          -o jsonpath='{{ "{" }}.metadata.annotations.argocd\.argoproj\.io/refresh{{ "}" }}|{{ "{" }}.status.sync.status{{ "}" }}'
+      register: split_db_root_state
+      until: split_db_root_state.stdout | trim == '|Synced'
+      retries: 30
+      delay: 10
+      changed_when: false
+      tags: [split_db_unfreeze, never]
+
+    # The root may keep the fields we added to the children (it does not delete what its manifests do not mention),
+    # so remove them explicitly, only now that the children carry the new configuration of the merged commit.
+    - name: Remove replicas=0 from every writer (the pods start with the new configuration)
+      ansible.builtin.command:
+        argv:
+          - microk8s
+          - kubectl
+          - -n
+          - argocd
+          - patch
+          - application
+          - "{{ item }}"
+          - --type
+          - merge
+          - -p
+          - '{"spec":{"source":{"helm":{"parameters":null,"valuesObject":{"application":{"deployment":{"replicas":null}}}}}}}'
+      loop: "{{ split_db_apps }}"
+      changed_when: true
+      tags: [split_db_unfreeze, never]
+
     - name: Wait until every writer has a ready pod again
       ansible.builtin.shell: |
         for d in {{ split_db_apps | join(' ') }}; do
@@ -371,6 +403,35 @@
           - merge
           - -p
           - '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}'
+      changed_when: true
+      tags: [split_db_rollback, never]
+
+    - name: Rollback, wait until the root is Synced
+      ansible.builtin.shell: |
+        microk8s kubectl -n argocd get application {{ split_db_root_app }} \
+          -o jsonpath='{{ "{" }}.metadata.annotations.argocd\.argoproj\.io/refresh{{ "}" }}|{{ "{" }}.status.sync.status{{ "}" }}'
+      register: split_db_root_state
+      until: split_db_root_state.stdout | trim == '|Synced'
+      retries: 30
+      delay: 10
+      changed_when: false
+      tags: [split_db_rollback, never]
+
+    - name: Rollback, remove replicas=0 from every writer
+      ansible.builtin.command:
+        argv:
+          - microk8s
+          - kubectl
+          - -n
+          - argocd
+          - patch
+          - application
+          - "{{ item }}"
+          - --type
+          - merge
+          - -p
+          - '{"spec":{"source":{"helm":{"parameters":null,"valuesObject":{"application":{"deployment":{"replicas":null}}}}}}}'
+      loop: "{{ split_db_apps }}"
       changed_when: true
       tags: [split_db_rollback, never]
 
