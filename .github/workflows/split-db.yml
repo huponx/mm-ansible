@@ -1,0 +1,124 @@
+name: Split database
+
+# One-time cutover of the shared database `data` into one database per service (playbooks/split-db.yml, runbook:
+# mm-deploy README, "Splitting the database"). Manual only: it is never started by a push, and site.yml does not
+# include the playbook. Every stage is one run of this workflow, in this order:
+#   split_db_prepare -> split_db_announce -> split_db_freeze -> split_db_copy -> (merge the mm-deploy PR) ->
+#   split_db_unfreeze;  split_db_rollback undoes the freeze while nobody wrote to the new databases.
+# Same secrets, approval (environment production) and lock (ansible-prod) as the Deploy workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Stage of the cutover"
+        type: choice
+        required: true
+        options:
+          - split_db_prepare
+          - split_db_announce
+          - split_db_freeze
+          - split_db_copy
+          - split_db_unfreeze
+          - split_db_rollback
+      confirm:
+        description: 'Type "yes" to confirm you read the runbook (this stops production and moves data)'
+        required: true
+        default: "no"
+      db_migration_ref:
+        description: "Branch, tag or sha of huponx/db-migration to copy the scripts and baselines from (a release that has migrations/<service>/V1__baseline.sql)"
+        required: true
+        default: main
+      starts_at:
+        description: "split_db_announce only: when the maintenance starts, RFC 3339 (shown in the banner), e.g. 2026-12-20T21:00:00+07:00"
+        required: false
+        default: ""
+      check_only:
+        description: "Dry run (--check --diff): command tasks are skipped, only shows what is planned"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One run at a time, shared with Deploy; a running stage is never cancelled halfway.
+concurrency:
+  group: ansible-prod
+  cancel-in-progress: false
+
+jobs:
+  split-db:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # Add required reviewers to this environment in the repository settings.
+    environment: production
+    steps:
+      - name: Refuse without confirmation
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ "$CONFIRM" != "yes" ]; then
+            echo "::error::Type yes in the confirm input after reading the runbook."
+            exit 1
+          fi
+
+      # mm-ansible and db-migration side by side: the playbook copies ../../db-migration/{scripts,migrations}
+      - uses: actions/checkout@v5
+        with:
+          path: mm-ansible
+
+      - uses: actions/checkout@v5
+        with:
+          repository: huponx/db-migration
+          ref: ${{ inputs.db_migration_ref }}
+          path: db-migration
+          token: ${{ secrets.BOT_TOKEN || github.token }}
+
+      - uses: huponx/actions/.github/actions/ansible-setup@v1
+        with:
+          requirements-file: mm-ansible/requirements.txt
+          collections-file: mm-ansible/requirements.yml
+          ssh-private-key: ${{ secrets.ANSIBLE_SSH_PRIVATE_KEY }}
+          known-hosts: ${{ secrets.ANSIBLE_KNOWN_HOSTS }}
+          vault-password: ${{ secrets.ANSIBLE_VAULT_PASS }}
+          host: ${{ vars.ANSIBLE_HOST }}
+          user: ${{ vars.ANSIBLE_USER }}
+          port: ${{ vars.ANSIBLE_SSH_PORT || '22' }}
+
+      - name: Syntax check
+        working-directory: mm-ansible
+        run: ansible-playbook playbooks/split-db.yml --syntax-check
+
+      - name: Run the stage
+        working-directory: mm-ansible
+        env:
+          STAGE: ${{ inputs.stage }}
+          STARTS_AT: ${{ inputs.starts_at }}
+          CHECK_ONLY: ${{ inputs.check_only }}
+        run: |
+          set -o pipefail
+          args=(playbooks/split-db.yml --diff --tags "$STAGE" -e split_db_confirm=yes)
+          [ -n "$STARTS_AT" ] && args+=(-e "split_db_starts_at=$STARTS_AT")
+          [ "$CHECK_ONLY" = "true" ] && args+=(--check)
+          ansible-playbook "${args[@]}" 2>&1 | tee ansible.log
+
+      - name: Summary
+        if: always()
+        working-directory: mm-ansible
+        env:
+          STAGE: ${{ inputs.stage }}
+          DBM_REF: ${{ inputs.db_migration_ref }}
+        run: |
+          {
+            echo "## Split database: \`$STAGE\`"
+            echo "- mm-ansible: \`${GITHUB_SHA::7}\`, db-migration: \`$DBM_REF\`"
+            echo ""
+            echo '```'
+            grep -A6 "PLAY RECAP" ansible.log || echo "No recap found"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove secrets
+        if: always()
+        run: |
+          [ -n "${SECRETS_DIR:-}" ] && rm -rf "$SECRETS_DIR" || true
+          rm -f mm-ansible/ansible.log
