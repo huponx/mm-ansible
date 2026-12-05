@@ -716,6 +716,10 @@ What `prune`, `recurse` and `cascade_delete` do on a root application:
 - Secrets are applied with server-side apply and sent on stdin, so the secret is not left in a `last-applied` annotation or in the process list.
 - A root Application has the `resources-finalizer.argocd.argoproj.io` finalizer by default (`cascade_delete: true`): deleting it (`state: absent`) deletes the child Applications, and their resources too if each child also has the finalizer. Set `cascade_delete: false` to keep them.
 
+### Splitting `data` into one database per service
+
+`postgres.yml` lists `<svc>-user-{migration,rw,ro}` for the nine services (identity, workspace, finance, billing, integration, calendar, dictionary, courier, audit); each database is created and owned by its `-migration` user, and the Secrets `postgres-<svc>-{migration,rw}-credentials` are in `k8s_secrets.yml`. Make the passwords once with `make split-db-secrets` (it prints two YAML blocks, the same values for `postgres_vault.yml` and `k8s_secrets_vault.yml`; paste them with `make vault-edit`), then `make deploy TAGS=postgres_users,secrets`. Only new objects are created; `data` and `data-user-*` stay until the cutover is stable. The one-time cutover is the separate playbook `playbooks/split-db.yml` (not in `site.yml`, refuses without `-e split_db_confirm=yes`, tags `split_db_prepare|announce|freeze|copy|unfreeze|rollback`); the runbook is in mm-deploy README, "Splitting the database". `make deploy` and `make check` take extra arguments with `EXTRA="-e ..."`.
+
 ## Redis
 
 | Variable | Default | Description |

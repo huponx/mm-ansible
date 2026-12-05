@@ -1,0 +1,327 @@
+---
+# One-time cutover: split the shared database `data` into one database per service.
+# NOT imported by site.yml (that one can run on every push to main); this changes and stops production, run it by hand:
+#
+#   make deploy PLAYBOOK=playbooks/split-db.yml TAGS=split_db_prepare   EXTRA="-e split_db_confirm=yes"
+#   make deploy PLAYBOOK=playbooks/split-db.yml TAGS=split_db_announce  EXTRA="-e split_db_confirm=yes -e split_db_starts_at=2026-12-20T21:00:00+07:00"
+#   make deploy PLAYBOOK=playbooks/split-db.yml TAGS=split_db_freeze    EXTRA="-e split_db_confirm=yes"
+#   make deploy PLAYBOOK=playbooks/split-db.yml TAGS=split_db_copy      EXTRA="-e split_db_confirm=yes"
+#   ... merge the mm-deploy PR (new databases and Secrets) ...
+#   make deploy PLAYBOOK=playbooks/split-db.yml TAGS=split_db_unfreeze  EXTRA="-e split_db_confirm=yes"
+#   Rollback (before anyone wrote to the new databases): TAGS=split_db_rollback
+#
+# Without a tag nothing runs (every task carries `never`). Runbook: mm-deploy README, "Splitting the database".
+# The scripts (db-migration/scripts: check-baseline.sh, split-db/dump-restore.sh, split-db/verify.sh) are copied to the
+# server and run as the postgres user over the local socket: no superuser password, no data over the network.
+- name: Split the database
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    # Where the db-migration repo is, next to mm-ansible. The scripts and baselines are copied from here.
+    split_db_src_dir: "{{ playbook_dir }}/../../db-migration"
+    split_db_dir: /opt/split-db
+    split_db_backup_dir: /var/backups/mm/split-db
+    split_db_old_db: data
+    split_db_old_users: [data-user-rw, data-user-ro]
+    split_db_namespace: application
+    split_db_root_app: root-production
+    # The writers of the database: every Application that has a POSTGRES_DB (workers included).
+    split_db_apps:
+      - identity
+      - workspace
+      - finance
+      - billing
+      - integration
+      - calendar
+      - dictionary
+      - dictionary-worker
+      - courier
+      - courier-worker
+      - audit
+      - audit-worker
+    split_db_state_dir: /var/tmp/split-db
+    # Gatekeeper maintenance (Redis key gatekeeper:maintenance, gatekeeper README); the TTL switches it off by itself.
+    split_db_maintenance_ttl: 7200
+    split_db_maintenance_message: "Hệ thống đang bảo trì cơ sở dữ liệu, vui lòng quay lại sau ít phút. / Scheduled database maintenance, please come back in a few minutes."
+    split_db_starts_at: ""
+    split_db_kubeconfig: /var/tmp/split-db/kubeconfig
+    split_db_psql: "psql -X -q -v ON_ERROR_STOP=1"
+    split_db_pg_dump: "pg_dump"
+    split_db_script_env:
+      PSQL: "{{ split_db_psql }}"
+      PG_DUMP: "{{ split_db_pg_dump }}"
+      OLD_DB: "{{ split_db_old_db }}"
+      MIGRATIONS_DIR: "{{ split_db_dir }}/migrations"
+    split_db_redis_env:
+      REDISCLI_AUTH: "{{ vault_redis_password | default('') }}"
+  pre_tasks:
+    - name: Refuse to run without split_db_confirm=yes
+      ansible.builtin.assert:
+        that: split_db_confirm | default('no') == 'yes'
+        fail_msg: >-
+          This playbook stops production and moves data. Pass -e split_db_confirm=yes after reading
+          the runbook (mm-deploy README, "Splitting the database").
+        quiet: true
+      tags: [always]
+
+    - name: Check the db-migration scripts are there
+      ansible.builtin.stat:
+        path: "{{ split_db_src_dir }}/scripts/split-db/dump-restore.sh"
+      delegate_to: localhost
+      become: false
+      register: split_db_src
+      tags: [split_db_prepare, split_db_copy, never]
+
+    - name: Fail when the scripts are missing (set split_db_src_dir)
+      ansible.builtin.assert:
+        that: split_db_src.stat.exists
+        fail_msg: "{{ split_db_src_dir }}/scripts/split-db/dump-restore.sh not found: set -e split_db_src_dir=/path/to/db-migration"
+        quiet: true
+      tags: [split_db_prepare, split_db_copy, never]
+
+  tasks:
+    # ── 1. prepare: nothing changes for the users ────────────────────────────────────────────────────────────
+    - name: Create the work and backup directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: postgres
+        group: postgres
+        mode: "0700"
+      loop: ["{{ split_db_dir }}", "{{ split_db_backup_dir }}", "{{ split_db_state_dir }}"]
+      tags: [split_db_prepare, split_db_copy, split_db_freeze, split_db_unfreeze, split_db_rollback, never]
+
+    - name: Copy the scripts and the baselines to the server
+      ansible.builtin.copy:
+        src: "{{ split_db_src_dir }}/{{ item }}/"
+        dest: "{{ split_db_dir }}/{{ item }}/"
+        owner: postgres
+        group: postgres
+        mode: preserve
+      loop: [scripts, migrations]
+      tags: [split_db_prepare, split_db_copy, never]
+
+    - name: Full backup of the old database and of the globals (before anything is frozen)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        stamp=$(date +%Y%m%d-%H%M%S)
+        pg_dumpall --globals-only | gzip > "{{ split_db_backup_dir }}/globals-$stamp.sql.gz"
+        pg_dump --format=custom "{{ split_db_old_db }}" > "{{ split_db_backup_dir }}/{{ split_db_old_db }}-$stamp.dump"
+        pg_restore --list "{{ split_db_backup_dir }}/{{ split_db_old_db }}-$stamp.dump" > /dev/null
+        ls -l "{{ split_db_backup_dir }}"
+      args:
+        executable: /bin/bash
+      become: true
+      become_user: postgres
+      changed_when: true
+      tags: [split_db_prepare, never]
+
+    - name: Compare the live schema of the old database with the 9 baselines (stop here on any difference)
+      ansible.builtin.command: "{{ split_db_dir }}/scripts/check-baseline.sh --live"
+      environment: "{{ split_db_script_env }}"
+      become: true
+      become_user: postgres
+      changed_when: false
+      tags: [split_db_prepare, never]
+
+    # ── 1b. announce: banner only, nothing is blocked ───────────────────────────────────────────────────────
+    - name: Announce the maintenance (banner, no block)
+      ansible.builtin.command:
+        argv:
+          - redis-cli
+          - -p
+          - "{{ redis_port | default(6379) }}"
+          - SET
+          - gatekeeper:maintenance
+          - "{{ {'mode': 'announce', 'message': split_db_maintenance_message} | combine({'starts_at': split_db_starts_at} if split_db_starts_at | length > 0 else {}) | to_json }}"
+          - EX
+          - "{{ split_db_maintenance_ttl }}"
+      environment: "{{ split_db_redis_env }}"
+      changed_when: true
+      no_log: true
+      tags: [split_db_announce, never]
+
+    # ── 2. freeze: from here the users see the maintenance page ──────────────────────────────────────────────
+    - name: Block the traffic at the gateway (gatekeeper maintenance mode)
+      ansible.builtin.command:
+        argv:
+          - redis-cli
+          - -p
+          - "{{ redis_port | default(6379) }}"
+          - SET
+          - gatekeeper:maintenance
+          - "{{ {'mode': 'block', 'message': split_db_maintenance_message} | to_json }}"
+          - EX
+          - "{{ split_db_maintenance_ttl }}"
+      environment: "{{ split_db_redis_env }}"
+      changed_when: true
+      no_log: true
+      tags: [split_db_freeze, never]
+
+    - name: Make a kubeconfig for the argocd CLI (core mode, no login)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        umask 077
+        microk8s config > "{{ split_db_kubeconfig }}"
+        KUBECONFIG="{{ split_db_kubeconfig }}" microk8s kubectl config set-context --current --namespace=argocd >/dev/null
+      args:
+        executable: /bin/bash
+      changed_when: true
+      tags: [split_db_freeze, split_db_unfreeze, split_db_rollback, never]
+
+    - name: Record the current replicas of the writers (for the comparison afterwards)
+      ansible.builtin.shell: |
+        microk8s kubectl -n {{ split_db_namespace }} get deploy -o custom-columns=NAME:.metadata.name,REPLICAS:.spec.replicas --no-headers \
+          | tee "{{ split_db_state_dir }}/replicas-$(date +%Y%m%d-%H%M%S).txt"
+      changed_when: false
+      tags: [split_db_freeze, never]
+
+    - name: Pause the sync of the root Application (otherwise it removes our changes on the children)
+      ansible.builtin.command: argocd app set {{ split_db_root_app }} --core --sync-policy none
+      environment:
+        KUBECONFIG: "{{ split_db_kubeconfig }}"
+      changed_when: true
+      tags: [split_db_freeze, never]
+
+    - name: Set replicas=0 on every writer (ArgoCD applies it itself; HPA does not fight a replicas of 0)
+      ansible.builtin.command: >-
+        argocd app set {{ item }} --core --helm-set application.deployment.replicas=0
+      environment:
+        KUBECONFIG: "{{ split_db_kubeconfig }}"
+      loop: "{{ split_db_apps }}"
+      changed_when: true
+      tags: [split_db_freeze, never]
+
+    - name: Wait until no pod of the writers is left
+      ansible.builtin.shell: |
+        microk8s kubectl -n {{ split_db_namespace }} get pods --no-headers \
+          | awk '{print $1}' | grep -E '^({{ split_db_apps | join("|") }})-[a-z0-9]+-[a-z0-9]+$' || true
+      register: split_db_pods
+      until: split_db_pods.stdout | trim | length == 0
+      retries: 36
+      delay: 10
+      changed_when: false
+      tags: [split_db_freeze, never]
+
+    - name: Close the old database (the real stop, whatever Kubernetes does)
+      ansible.builtin.shell: |
+        {{ split_db_psql }} -d postgres <<'SQL'
+        REVOKE CONNECT ON DATABASE "{{ split_db_old_db }}" FROM PUBLIC{% for u in split_db_old_users %}, "{{ u }}"{% endfor %};
+        SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+         WHERE datname = '{{ split_db_old_db }}' AND usename IN ({% for u in split_db_old_users %}'{{ u }}'{{ ',' if not loop.last }}{% endfor %});
+        SQL
+      become: true
+      become_user: postgres
+      changed_when: true
+      tags: [split_db_freeze, never]
+
+    - name: Wait for 0 sessions of the services on the old database
+      ansible.builtin.command: >-
+        {{ split_db_psql }} -At -d postgres -c
+        "SELECT count(*) FROM pg_stat_activity WHERE datname='{{ split_db_old_db }}' AND usename IN ({% for u in split_db_old_users %}'{{ u }}'{{ ',' if not loop.last }}{% endfor %})"
+      become: true
+      become_user: postgres
+      register: split_db_sessions
+      until: split_db_sessions.stdout | trim == '0'
+      retries: 12
+      delay: 5
+      changed_when: false
+      tags: [split_db_freeze, never]
+
+    # ── 3. copy ───────────────────────────────────────────────────────────────────────────────────────────────
+    - name: Refuse to copy while the old database still has sessions of the services
+      ansible.builtin.command: >-
+        {{ split_db_psql }} -At -d postgres -c
+        "SELECT count(*) FROM pg_stat_activity WHERE datname='{{ split_db_old_db }}' AND usename IN ({% for u in split_db_old_users %}'{{ u }}'{{ ',' if not loop.last }}{% endfor %})"
+      become: true
+      become_user: postgres
+      register: split_db_sessions_copy
+      failed_when: split_db_sessions_copy.stdout | trim != '0'
+      changed_when: false
+      tags: [split_db_copy, never]
+
+    - name: Copy the data into the 9 databases (setval of the sequences, async_tasks and audit_outbox split by service)
+      ansible.builtin.command: "{{ split_db_dir }}/scripts/split-db/dump-restore.sh"
+      environment: "{{ split_db_script_env }}"
+      become: true
+      become_user: postgres
+      changed_when: true
+      tags: [split_db_copy, never]
+
+    - name: Verify row counts and checksums (stop here on any difference)
+      ansible.builtin.command: "{{ split_db_dir }}/scripts/split-db/verify.sh"
+      environment: "{{ split_db_script_env }}"
+      become: true
+      become_user: postgres
+      changed_when: false
+      tags: [split_db_copy, never]
+
+    # ── 4. unfreeze: run AFTER the mm-deploy PR (new databases and Secrets) is merged ────────────────────────
+    - name: Give the sync back to the root Application (it drops the replicas=0 and deploys the new configuration)
+      ansible.builtin.command: >-
+        argocd app set {{ split_db_root_app }} --core --sync-policy automated --auto-prune --self-heal
+      environment:
+        KUBECONFIG: "{{ split_db_kubeconfig }}"
+      changed_when: true
+      tags: [split_db_unfreeze, never]
+
+    - name: Hard refresh the root so it reads the merged commit now
+      ansible.builtin.command: argocd app get {{ split_db_root_app }} --core --hard-refresh
+      environment:
+        KUBECONFIG: "{{ split_db_kubeconfig }}"
+      changed_when: false
+      tags: [split_db_unfreeze, never]
+
+    - name: Wait until every writer has a ready pod again
+      ansible.builtin.shell: |
+        for d in {{ split_db_apps | join(' ') }}; do
+          microk8s kubectl -n {{ split_db_namespace }} rollout status deploy/$d --timeout=60s || exit 1
+        done
+      register: split_db_rollout
+      until: split_db_rollout.rc == 0
+      retries: 20
+      delay: 15
+      changed_when: false
+      tags: [split_db_unfreeze, never]
+
+    - name: Smoke test with the bypass header, then open the site
+      ansible.builtin.pause:
+        prompt: >-
+          Gatekeeper is still in maintenance. Smoke test now with the header X-Maintenance-Bypass (runbook step 5:
+          sign in, create a workspace / account / bill, invite, delete, courier, audit). Press Enter to turn the
+          maintenance OFF, Ctrl-C then A to abort and keep it on.
+      tags: [split_db_unfreeze, never]
+
+    - name: Turn the maintenance off
+      ansible.builtin.command: redis-cli -p {{ redis_port | default(6379) }} DEL gatekeeper:maintenance
+      environment: "{{ split_db_redis_env }}"
+      changed_when: true
+      no_log: true
+      tags: [split_db_unfreeze, never]
+
+    # ── Rollback: services go back to `data` (do NOT merge the mm-deploy PR, or revert it first) ─────────────
+    - name: Rollback, open the old database again
+      ansible.builtin.shell: |
+        {{ split_db_psql }} -d postgres <<'SQL'
+        GRANT CONNECT ON DATABASE "{{ split_db_old_db }}" TO PUBLIC{% for u in split_db_old_users %}, "{{ u }}"{% endfor %};
+        SQL
+      become: true
+      become_user: postgres
+      changed_when: true
+      tags: [split_db_rollback, never]
+
+    - name: Rollback, give the sync back to the root Application
+      ansible.builtin.command: >-
+        argocd app set {{ split_db_root_app }} --core --sync-policy automated --auto-prune --self-heal
+      environment:
+        KUBECONFIG: "{{ split_db_kubeconfig }}"
+      changed_when: true
+      tags: [split_db_rollback, never]
+
+    - name: Rollback, turn the maintenance off
+      ansible.builtin.command: redis-cli -p {{ redis_port | default(6379) }} DEL gatekeeper:maintenance
+      environment: "{{ split_db_redis_env }}"
+      changed_when: true
+      no_log: true
+      tags: [split_db_rollback, never]
