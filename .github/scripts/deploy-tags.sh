@@ -2,7 +2,7 @@
 # Reads the changed file names (one per line, from `git diff --name-only`) on stdin and decides
 # what a push to main must deploy. Writes `mode` and `tags` to $GITHUB_OUTPUT (or stdout).
 #
-#   mode=none  only files that do not change the server (docs, CI, tooling): do not deploy
+#   mode=none  only files that do not change the server (docs, CI, tooling, the one-time split-db playbook): do not deploy
 #   mode=tags  only files of some components: deploy just their tags
 #   mode=all   anything else (playbooks, inventory, ansible.cfg, requirements.yml, unknown paths)
 set -euo pipefail
@@ -16,7 +16,7 @@ while IFS= read -r f; do
   [ -n "$f" ] || continue
   case "$f" in
     # Do not change the server
-    *.md | .github/* | scripts/* | Makefile | .ansible-lint | .yamllint | .gitignore | .env.example | requirements.txt)
+    *.md | .github/* | scripts/* | playbooks/split-db.yml | Makefile | .ansible-lint | .yamllint | .gitignore | .env.example | requirements.txt)
       ;;
     roles/microk8s/*) add_tag microk8s ;;
     roles/coredns/*) add_tag coredns ;;
