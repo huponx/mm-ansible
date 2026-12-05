@@ -112,6 +112,7 @@
         ls -l "{{ split_db_backup_dir }}"
       args:
         executable: /bin/bash
+      become: true
       become_user: postgres
       changed_when: true
       tags: [split_db_prepare, never]
@@ -119,6 +120,7 @@
     - name: Compare the live schema of the old database with the 9 baselines (stop here on any difference)
       ansible.builtin.command: "{{ split_db_dir }}/scripts/check-baseline.sh --live"
       environment: "{{ split_db_script_env }}"
+      become: true
       become_user: postgres
       changed_when: false
       tags: [split_db_prepare, never]
@@ -209,6 +211,7 @@
         SELECT pg_terminate_backend(pid) FROM pg_stat_activity
          WHERE datname = '{{ split_db_old_db }}' AND usename IN ({% for u in split_db_old_users %}'{{ u }}'{{ ',' if not loop.last }}{% endfor %});
         SQL
+      become: true
       become_user: postgres
       changed_when: true
       tags: [split_db_freeze, never]
@@ -217,6 +220,7 @@
       ansible.builtin.command: >-
         {{ split_db_psql }} -At -d postgres -c
         "SELECT count(*) FROM pg_stat_activity WHERE datname='{{ split_db_old_db }}' AND usename IN ({% for u in split_db_old_users %}'{{ u }}'{{ ',' if not loop.last }}{% endfor %})"
+      become: true
       become_user: postgres
       register: split_db_sessions
       until: split_db_sessions.stdout | trim == '0'
@@ -230,6 +234,7 @@
       ansible.builtin.command: >-
         {{ split_db_psql }} -At -d postgres -c
         "SELECT count(*) FROM pg_stat_activity WHERE datname='{{ split_db_old_db }}' AND usename IN ({% for u in split_db_old_users %}'{{ u }}'{{ ',' if not loop.last }}{% endfor %})"
+      become: true
       become_user: postgres
       register: split_db_sessions_copy
       failed_when: split_db_sessions_copy.stdout | trim != '0'
@@ -239,6 +244,7 @@
     - name: Copy the data into the 9 databases (setval of the sequences, async_tasks and audit_outbox split by service)
       ansible.builtin.command: "{{ split_db_dir }}/scripts/split-db/dump-restore.sh"
       environment: "{{ split_db_script_env }}"
+      become: true
       become_user: postgres
       changed_when: true
       tags: [split_db_copy, never]
@@ -246,6 +252,7 @@
     - name: Verify row counts and checksums (stop here on any difference)
       ansible.builtin.command: "{{ split_db_dir }}/scripts/split-db/verify.sh"
       environment: "{{ split_db_script_env }}"
+      become: true
       become_user: postgres
       changed_when: false
       tags: [split_db_copy, never]
@@ -299,6 +306,7 @@
         {{ split_db_psql }} -d postgres <<'SQL'
         GRANT CONNECT ON DATABASE "{{ split_db_old_db }}" TO PUBLIC{% for u in split_db_old_users %}, "{{ u }}"{% endfor %};
         SQL
+      become: true
       become_user: postgres
       changed_when: true
       tags: [split_db_rollback, never]
