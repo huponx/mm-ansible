@@ -46,7 +46,6 @@
     split_db_maintenance_ttl: 7200
     split_db_maintenance_message: "Hệ thống đang bảo trì cơ sở dữ liệu, vui lòng quay lại sau ít phút. / Scheduled database maintenance, please come back in a few minutes."
     split_db_starts_at: ""
-    split_db_kubeconfig: /var/tmp/split-db/kubeconfig
     split_db_psql: "psql -X -q -v ON_ERROR_STOP=1"
     split_db_pg_dump: "pg_dump"
     split_db_script_env:
@@ -178,17 +177,6 @@
       no_log: true
       tags: [split_db_freeze, never]
 
-    - name: Make a kubeconfig for the argocd CLI (core mode, no login)
-      ansible.builtin.shell: |
-        set -euo pipefail
-        umask 077
-        microk8s config > "{{ split_db_kubeconfig }}"
-        KUBECONFIG="{{ split_db_kubeconfig }}" microk8s kubectl config set-context --current --namespace=argocd >/dev/null
-      args:
-        executable: /bin/bash
-      changed_when: true
-      tags: [split_db_freeze, split_db_unfreeze, split_db_rollback, never]
-
     - name: Record the current replicas of the writers (for the comparison afterwards)
       ansible.builtin.shell: |
         microk8s kubectl -n {{ split_db_namespace }} get deploy -o custom-columns=NAME:.metadata.name,REPLICAS:.spec.replicas --no-headers \
@@ -197,17 +185,39 @@
       tags: [split_db_freeze, never]
 
     - name: Pause the sync of the root Application (otherwise it removes our changes on the children)
-      ansible.builtin.command: argocd app set {{ split_db_root_app }} --core --sync-policy none
-      environment:
-        KUBECONFIG: "{{ split_db_kubeconfig }}"
+      ansible.builtin.command:
+        argv:
+          - microk8s
+          - kubectl
+          - -n
+          - argocd
+          - patch
+          - application
+          - "{{ split_db_root_app }}"
+          - --type
+          - merge
+          - -p
+          - '{"spec":{"syncPolicy":{"automated":null}}}'
       changed_when: true
       tags: [split_db_freeze, never]
 
+    # A Helm parameter of the Application wins over valuesObject; the chart lets replicas: 0 win over the HPA. The root
+    # (paused above) would remove it again, and does so on purpose at unfreeze. kubectl instead of the argocd CLI: the
+    # CLI is not installed on the server, an Application is a plain custom resource.
     - name: Set replicas=0 on every writer (ArgoCD applies it itself; HPA does not fight a replicas of 0)
-      ansible.builtin.command: >-
-        argocd app set {{ item }} --core --helm-set application.deployment.replicas=0
-      environment:
-        KUBECONFIG: "{{ split_db_kubeconfig }}"
+      ansible.builtin.command:
+        argv:
+          - microk8s
+          - kubectl
+          - -n
+          - argocd
+          - patch
+          - application
+          - "{{ item }}"
+          - --type
+          - merge
+          - -p
+          - '{"spec":{"source":{"helm":{"parameters":[{"name":"application.deployment.replicas","value":"0"}]}}}}'
       loop: "{{ split_db_apps }}"
       changed_when: true
       tags: [split_db_freeze, never]
@@ -278,18 +288,35 @@
 
     # ── 4. unfreeze: run AFTER the mm-deploy PR (new databases and Secrets) is merged ────────────────────────
     - name: Give the sync back to the root Application (it drops the replicas=0 and deploys the new configuration)
-      ansible.builtin.command: >-
-        argocd app set {{ split_db_root_app }} --core --sync-policy automated --auto-prune --self-heal
-      environment:
-        KUBECONFIG: "{{ split_db_kubeconfig }}"
+      ansible.builtin.command:
+        argv:
+          - microk8s
+          - kubectl
+          - -n
+          - argocd
+          - patch
+          - application
+          - "{{ split_db_root_app }}"
+          - --type
+          - merge
+          - -p
+          - '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}'
       changed_when: true
       tags: [split_db_unfreeze, never]
 
     - name: Hard refresh the root so it reads the merged commit now
-      ansible.builtin.command: argocd app get {{ split_db_root_app }} --core --hard-refresh
-      environment:
-        KUBECONFIG: "{{ split_db_kubeconfig }}"
-      changed_when: false
+      ansible.builtin.command:
+        argv:
+          - microk8s
+          - kubectl
+          - -n
+          - argocd
+          - annotate
+          - application
+          - "{{ split_db_root_app }}"
+          - argocd.argoproj.io/refresh=hard
+          - --overwrite
+      changed_when: true
       tags: [split_db_unfreeze, never]
 
     - name: Wait until every writer has a ready pod again
@@ -331,10 +358,19 @@
       tags: [split_db_rollback, never]
 
     - name: Rollback, give the sync back to the root Application
-      ansible.builtin.command: >-
-        argocd app set {{ split_db_root_app }} --core --sync-policy automated --auto-prune --self-heal
-      environment:
-        KUBECONFIG: "{{ split_db_kubeconfig }}"
+      ansible.builtin.command:
+        argv:
+          - microk8s
+          - kubectl
+          - -n
+          - argocd
+          - patch
+          - application
+          - "{{ split_db_root_app }}"
+          - --type
+          - merge
+          - -p
+          - '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}'
       changed_when: true
       tags: [split_db_rollback, never]
 
