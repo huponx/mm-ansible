@@ -26,6 +26,120 @@ postgres_users:
       - name: data
         priv: SELECT
 
+  # ── One database per service (db-migration split, mm-deploy README "Splitting the database") ──
+  # <svc>-user-migration owns the database <svc> (DDL, Flyway), <svc>-user-rw is the runtime of the service
+  # (and of its workers), <svc>-user-ro reads. Passwords: vault_postgres_user_passwords, see `make split-db-secrets`.
+  # The old `data` database and the data-user-* users above stay until the cutover is stable (then remove them
+  # and set postgres_allow_drop_databases).
+  - name: identity-user-migration
+    databases:
+      - name: identity
+        priv: ALL
+  - name: identity-user-rw
+    databases:
+      - name: identity
+        priv: SELECT,INSERT,UPDATE,DELETE
+  - name: identity-user-ro
+    databases:
+      - name: identity
+        priv: SELECT
+  - name: workspace-user-migration
+    databases:
+      - name: workspace
+        priv: ALL
+  - name: workspace-user-rw
+    databases:
+      - name: workspace
+        priv: SELECT,INSERT,UPDATE,DELETE
+  - name: workspace-user-ro
+    databases:
+      - name: workspace
+        priv: SELECT
+  - name: finance-user-migration
+    databases:
+      - name: finance
+        priv: ALL
+  - name: finance-user-rw
+    databases:
+      - name: finance
+        priv: SELECT,INSERT,UPDATE,DELETE
+  - name: finance-user-ro
+    databases:
+      - name: finance
+        priv: SELECT
+  - name: billing-user-migration
+    databases:
+      - name: billing
+        priv: ALL
+  - name: billing-user-rw
+    databases:
+      - name: billing
+        priv: SELECT,INSERT,UPDATE,DELETE
+  - name: billing-user-ro
+    databases:
+      - name: billing
+        priv: SELECT
+  - name: integration-user-migration
+    databases:
+      - name: integration
+        priv: ALL
+  - name: integration-user-rw
+    databases:
+      - name: integration
+        priv: SELECT,INSERT,UPDATE,DELETE
+  - name: integration-user-ro
+    databases:
+      - name: integration
+        priv: SELECT
+  - name: calendar-user-migration
+    databases:
+      - name: calendar
+        priv: ALL
+  - name: calendar-user-rw
+    databases:
+      - name: calendar
+        priv: SELECT,INSERT,UPDATE,DELETE
+  - name: calendar-user-ro
+    databases:
+      - name: calendar
+        priv: SELECT
+  - name: dictionary-user-migration
+    databases:
+      - name: dictionary
+        priv: ALL
+  - name: dictionary-user-rw
+    databases:
+      - name: dictionary
+        priv: SELECT,INSERT,UPDATE,DELETE
+  - name: dictionary-user-ro
+    databases:
+      - name: dictionary
+        priv: SELECT
+  - name: courier-user-migration
+    databases:
+      - name: courier
+        priv: ALL
+  - name: courier-user-rw
+    databases:
+      - name: courier
+        priv: SELECT,INSERT,UPDATE,DELETE
+  - name: courier-user-ro
+    databases:
+      - name: courier
+        priv: SELECT
+  - name: audit-user-migration
+    databases:
+      - name: audit
+        priv: ALL
+  - name: audit-user-rw
+    databases:
+      - name: audit
+        priv: SELECT,INSERT,UPDATE,DELETE
+  - name: audit-user-ro
+    databases:
+      - name: audit
+        priv: SELECT
+
 # Remove a user: set `state: absent` (its objects are reassigned to postgres, the database stays).
 #   - name: old-user
 #     state: absent
