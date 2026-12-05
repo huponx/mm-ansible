@@ -10,7 +10,7 @@
 # (client secret of dictionary, which calls identity on behalf of the user) and courier-client (client secret of
 # courier, which resolves users and registers its permissions with identity) and workspace-client, finance-client, billing-client, calendar-client and integration-client
 # (client secrets of the workspace, finance, billing and calendar services: they register their permissions with identity, finance also
-# exchanges tokens for the workspace service), plus integration-credential-key (encrypts the provider credentials of the integration service). The VAPID key of Web Push is made apart:
+# exchanges tokens for the workspace service), plus integration-credential-key (encrypts the provider credentials of the integration service), audit-client (client secret of the audit service: it registers its permissions with identity and reads workspaces) and audit-pseudonym-key (HMAC key of the pseudonyms of the audit trail; to rotate it keep the old one in AUDIT_PSEUDONYM_KEY_PREVIOUS, audit/README.md "Rotating the pseudonym key"). The VAPID key of Web Push is made apart:
 # `go run ./cmd/courierctl vapid` in courier (README of courier, "Browser notifications").
 # Run it again only to ROTATE: new MFA keys must be PREPENDED to the old ones (README, "Identity and gatekeeper secrets").
 set -euo pipefail
@@ -29,6 +29,8 @@ integration_credential="k1:$(openssl rand -base64 32)"
 integration_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 billing_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 calendar_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
+audit_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
+audit_pseudonym=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 
 echo "# Add under vault_k8s_secrets: in k8s_secrets_vault.yml (kid k1, set IDENTITY_SIGNING_KEY_ID in mm-deploy to match)"
 echo "  application-identity-signing-key:"
@@ -58,3 +60,7 @@ echo "  application-integration-credential-key:"
 echo "    keys: \"$integration_credential\"    # losing it makes every stored provider credential unreadable; to rotate PREPEND a new key"
 echo "  application-calendar-client:"
 echo "    secret: \"$calendar_client\""
+echo "  application-audit-client:"
+echo "    secret: \"$audit_client\""
+echo "  application-audit-pseudonym-key:"
+echo "    key: \"$audit_pseudonym\"    # to rotate, keep the old value in AUDIT_PSEUDONYM_KEY_PREVIOUS (audit/README.md)"
