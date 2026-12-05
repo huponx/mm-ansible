@@ -10,27 +10,16 @@
 #       - { name: data, priv: SELECT }
 
 postgres_users:
-  - name: data-user-migration
-    databases:
-      - name: data
-        priv: ALL
-  # Runtime of the services (identity, ...): DML only. Tables are created by the migration job
-  # (db-migration, user data-user-migration, the owner of `data`); default privileges give this user
-  # the grants on every table and sequence created later.
-  - name: data-user-rw
-    databases:
-      - name: data
-        priv: SELECT,INSERT,UPDATE,DELETE
-  - name: data-user-ro
-    databases:
-      - name: data
-        priv: SELECT
+  # Retired with the old shared database `data` (db-migration split, cutover done): the entries below drop the three
+  # users and `data`. They are applied once; the Deploy workflow then opens a cleanup pull request that removes them and sets
+  # postgres_allow_drop_databases back to false (.github/scripts/cleanup-oneshot.py).
+  - { name: data-user-migration, state: absent }
+  - { name: data-user-rw, state: absent }
+  - { name: data-user-ro, state: absent }
 
   # ── One database per service (db-migration split, mm-deploy README "Splitting the database") ──
   # <svc>-user-migration owns the database <svc> (DDL, Flyway), <svc>-user-rw is the runtime of the service
   # (and of its workers), <svc>-user-ro reads. Passwords: vault_postgres_user_passwords, see `make split-db-secrets`.
-  # The old `data` database and the data-user-* users above stay until the cutover is stable (then remove them
-  # and set postgres_allow_drop_databases).
   - name: identity-user-migration
     databases:
       - name: identity
@@ -147,7 +136,13 @@ postgres_users:
 # Databases are created when a user references them; the first user in the list owns it.
 # To choose the owner explicitly:
 # postgres_databases:
-#   - { name: data, owner: data-user-migration }
+#   - { name: app_db, owner: app_user }
+
+# DROP the old shared database. This is irreversible: the last copy is the dump of split_db_prepare in
+# /var/backups/mm/split-db/ (keep it off the server too). It only happens while postgres_allow_drop_databases is true.
+postgres_databases:
+  - { name: data, state: absent }
+postgres_allow_drop_databases: true
 
 # report = list server roles that are not defined here; delete = drop them; off = ignore
 postgres_prune_unmanaged: report
