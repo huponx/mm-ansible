@@ -21,6 +21,7 @@
     # Where the db-migration repo is, next to mm-ansible. The scripts and baselines are copied from here.
     split_db_src_dir: "{{ playbook_dir }}/../../db-migration"
     split_db_dir: /opt/split-db
+    split_db_pack: "{{ lookup('ansible.builtin.env', 'RUNNER_TEMP') | default('/tmp', true) }}/split-db-src.tgz"
     split_db_backup_dir: /var/backups/mm/split-db
     split_db_old_db: data
     split_db_old_users: [data-user-rw, data-user-ro]
@@ -92,14 +93,32 @@
       loop: ["{{ split_db_dir }}", "{{ split_db_backup_dir }}", "{{ split_db_state_dir }}"]
       tags: [split_db_prepare, split_db_copy, split_db_freeze, split_db_unfreeze, split_db_rollback, never]
 
-    - name: Copy the scripts and the baselines to the server
-      ansible.builtin.copy:
-        src: "{{ split_db_src_dir }}/{{ item }}/"
-        dest: "{{ split_db_dir }}/{{ item }}/"
+    # One archive instead of a copy per file (ansible copy does one SSH round trip per file, about 130 files with --diff).
+    # migrations/legacy (the old history, 95 files) is not needed on the server: check-baseline.sh --live and the copy
+    # only read migrations/<service>/V1__baseline.sql. (exclude_path only works on the expanded glob, not inside a directory.)
+    - name: Pack the scripts and the baselines (on the controller)
+      ansible.builtin.archive:
+        path:
+          - "{{ split_db_src_dir }}/scripts"
+          - "{{ split_db_src_dir }}/migrations/*"
+        exclude_path:
+          - "{{ split_db_src_dir }}/migrations/legacy"
+        dest: "{{ split_db_pack }}"
+        format: gz
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+      run_once: true
+      check_mode: false
+      changed_when: false
+      tags: [split_db_prepare, split_db_copy, never]
+
+    - name: Unpack the scripts and the baselines on the server
+      ansible.builtin.unarchive:
+        src: "{{ split_db_pack }}"
+        dest: "{{ split_db_dir }}"
         owner: postgres
         group: postgres
-        mode: preserve
-      loop: [scripts, migrations]
       tags: [split_db_prepare, split_db_copy, never]
 
     - name: Full backup of the old database and of the globals (before anything is frozen)
