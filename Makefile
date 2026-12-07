@@ -46,3 +46,5 @@ vapid-keys: ## Print the courier VAPID private key for the vault (to the clipboa
 identity-secrets: ##Print new identity, gatekeeper and first-admin secret values for the vault (to the clipboard on macOS)
 	@if command -v pbcopy >/dev/null; then scripts/gen-identity-secrets.sh | pbcopy && echo 'Copied to the clipboard: make vault-edit F=k8s_secrets_vault.yml and paste under vault_k8s_secrets'; else scripts/gen-identity-secrets.sh; fi
 
+split-db-secrets: ## Print new passwords of the per-service databases for both vault files (to the clipboard on macOS); run ONCE
+	@if command -v pbcopy >/dev/null; then scripts/gen-split-db-secrets.sh | pbcopy && echo 'Copied: make vault-edit F=postgres_vault.yml (block 1) and F=k8s_secrets_vault.yml (block 2)'; else scripts/gen-split-db-secrets.sh; fi

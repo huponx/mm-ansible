@@ -13,6 +13,9 @@ postgres_users:
   # Retired with the old shared database `data` (db-migration split, cutover done): the entries below drop the three
   # users and `data`. They are applied once; the Deploy workflow then opens a cleanup pull request that removes them and sets
   # postgres_allow_drop_databases back to false (.github/scripts/cleanup-oneshot.py).
+  # - { name: data-user-migration, state: absent }
+  # - { name: data-user-rw, state: absent }
+  # - { name: data-user-ro, state: absent }
 
   # ── One database per service (db-migration split, mm-deploy README "Splitting the database") ──
   # <svc>-user-migration owns the database <svc> (DDL, Flyway), <svc>-user-rw is the runtime of the service
@@ -125,6 +128,18 @@ postgres_users:
     databases:
       - name: audit
         priv: SELECT
+  - name: chess-user-migration
+    databases:
+      - name: chess
+        priv: ALL
+  - name: chess-user-rw
+    databases:
+      - name: chess
+        priv: SELECT,INSERT,UPDATE,DELETE
+  - name: chess-user-ro
+    databases:
+      - name: chess
+        priv: SELECT
 
 # Remove a user: set `state: absent` (its objects are reassigned to postgres, the database stays).
 #   - name: old-user
@@ -137,8 +152,9 @@ postgres_users:
 
 # DROP the old shared database. This is irreversible: the last copy is the dump of split_db_prepare in
 # /var/backups/mm/split-db/ (keep it off the server too). It only happens while postgres_allow_drop_databases is true.
-postgres_databases: []
-postgres_allow_drop_databases: false
+# postgres_databases:
+#   - { name: data, state: absent }
+# postgres_allow_drop_databases: true
 
 # report = list server roles that are not defined here; delete = drop them; off = ignore
 postgres_prune_unmanaged: report
