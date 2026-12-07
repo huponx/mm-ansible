@@ -10,10 +10,6 @@
 #       - { name: data, priv: SELECT }
 
 postgres_users:
-  # Retired with the old shared database `data` (db-migration split, cutover done): the entries below drop the three
-  # users and `data`. They are applied once; the Deploy workflow then opens a cleanup pull request that removes them and sets
-  # postgres_allow_drop_databases back to false (.github/scripts/cleanup-oneshot.py).
-
   # ── One database per service (db-migration split, mm-deploy README "Splitting the database") ──
   # <svc>-user-migration owns the database <svc> (DDL, Flyway), <svc>-user-rw is the runtime of the service
   # (and of its workers), <svc>-user-ro reads. Passwords: vault_postgres_user_passwords, see `make split-db-secrets`.
@@ -124,6 +120,18 @@ postgres_users:
   - name: audit-user-ro
     databases:
       - name: audit
+        priv: SELECT
+  - name: chess-user-migration
+    databases:
+      - name: chess
+        priv: ALL
+  - name: chess-user-rw
+    databases:
+      - name: chess
+        priv: SELECT,INSERT,UPDATE,DELETE
+  - name: chess-user-ro
+    databases:
+      - name: chess
         priv: SELECT
 
 # Remove a user: set `state: absent` (its objects are reassigned to postgres, the database stays).

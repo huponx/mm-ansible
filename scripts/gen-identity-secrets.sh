@@ -29,6 +29,7 @@ integration_credential="k1:$(openssl rand -base64 32)"
 integration_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 billing_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 calendar_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
+chess_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 audit_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 audit_pseudonym=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 
@@ -60,6 +61,8 @@ echo "  application-integration-credential-key:"
 echo "    keys: \"$integration_credential\"    # losing it makes every stored provider credential unreadable; to rotate PREPEND a new key"
 echo "  application-calendar-client:"
 echo "    secret: \"$calendar_client\""
+echo "  application-chess-client:"
+echo "    secret: \"$chess_client\""
 echo "  application-audit-client:"
 echo "    secret: \"$audit_client\""
 echo "  application-audit-pseudonym-key:"
