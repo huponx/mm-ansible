@@ -14,6 +14,10 @@
       tags: [reloader, cluster]
     - role: application-pvc
       tags: [pvc, cluster]
+    # the library the media service reads (hostPath); it must exist before the pod starts
+    - role: media-hotpath
+      when: media_hotpath_enabled | default(true) | bool
+      tags: [media-hotpath, cluster]
     - role: k8s-secrets
       tags: [secrets, cluster]
     - role: alloy

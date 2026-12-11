@@ -1,0 +1,11 @@
+---
+# The media library of the media service (role media-hotpath, tag `media-hotpath`, applied by `make deploy TAGS=media-hotpath`).
+# Copy the video and audio files into media_hotpath by hand; the media chart mounts it read-only at /data/media.
+# It must exist before the pod starts: the chart uses a hostPath of type Directory.
+media_hotpath_enabled: true
+media_hotpath: /data/media
+# uid and gid of the media container (build/media/Dockerfile and podSecurityContext of the chart)
+media_hotpath_owner: "65532"
+media_hotpath_group: "65532"
+# setgid + group write: a user who is in the group (usermod -aG <group> <user>) copies files in without sudo
+media_hotpath_mode: "2775"
