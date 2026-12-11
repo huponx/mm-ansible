@@ -30,10 +30,12 @@ while IFS= read -r f; do
     roles/redis/*) add_tag redis ;;
     roles/common/*) add_tag common ;;
     roles/backup/*) add_tag backup ;;
+    roles/media-hotpath/*) add_tag media-hotpath ;;
     inventories/production/group_vars/all/alloy*.yml) add_tag alloy ;;
     inventories/production/group_vars/all/argocd*.yml) add_tag argocd ;;
     inventories/production/group_vars/all/coredns*.yml) add_tag coredns ;;
     inventories/production/group_vars/all/k8s_secrets*.yml) add_tag secrets ;;
+    inventories/production/group_vars/all/media*.yml) add_tag media-hotpath ;;
     inventories/production/group_vars/all/microk8s*.yml) add_tag microk8s ;;
     inventories/production/group_vars/all/postgres*.yml) add_tag postgres ;;
     inventories/production/group_vars/all/pvc*.yml) add_tag pvc ;;

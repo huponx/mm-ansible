@@ -30,6 +30,8 @@ integration_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 billing_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 calendar_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 chess_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
+media_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
+media_signing=$(openssl rand -hex 32)
 audit_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 audit_pseudonym=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 
@@ -63,6 +65,10 @@ echo "  application-calendar-client:"
 echo "    secret: \"$calendar_client\""
 echo "  application-chess-client:"
 echo "    secret: \"$chess_client\""
+echo "  application-media-client:"
+echo "    secret: \"$media_client\""
+echo "  application-media-signing-key:"
+echo "    key: \"$media_signing\"    # HMAC key of the signed URLs of media; changing it invalidates every URL given out"
 echo "  application-audit-client:"
 echo "    secret: \"$audit_client\""
 echo "  application-audit-pseudonym-key:"

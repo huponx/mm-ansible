@@ -7,6 +7,13 @@ application_pvcs:
   - name: application-pvc
   - name: dictionary-files
     storage: 5Gi
+  # Puzzle files uploaded to chess (CHESS_IMPORTS_DIR), cut and imported by chess-worker; both mount it (one node only).
+  - name: chess-files
+    storage: 5Gi
+  # Cache of the media service (MEDIA_CACHE_DIR): HLS segments, thumbnails, frames, clips and converted subtitles. It can be
+  # deleted at any time (everything is made again); the service keeps it under MEDIA_CACHE_MAX_BYTES (8Gi in the chart).
+  - name: media-cache
+    storage: 10Gi
 
 # Claims to delete (names, in pvc_default_namespace unless "name" is `<namespace>/<name>`). Empty by default; the
 # delete runs with tag `pvc` after the apply, and only removes the names listed here. Delete a claim only after

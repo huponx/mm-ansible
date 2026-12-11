@@ -1,0 +1,11 @@
+---
+# The media library: a directory of the node that people fill by hand (scp, rsync, a file manager). The media chart mounts it
+# read-only (hostPath) at /data/media and the service streams what it finds there. See inventories/.../group_vars/all/media.yml.
+media_hotpath_enabled: true
+media_hotpath: /data/media
+# The uid and gid of the media container (the image runs as 65532:65532): the owner can read the library, and the group can
+# write it, so a user in that group copies files in without sudo.
+media_hotpath_owner: "65532"
+media_hotpath_group: "65532"
+# 2 = setgid: a file or directory made inside belongs to the group of the library, so the container can always read it
+media_hotpath_mode: "2775"
