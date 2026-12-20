@@ -1,8 +1,0 @@
----
-- name: Create the media library directory
-  ansible.builtin.file:
-    path: "{{ media_hotpath }}"
-    state: directory
-    owner: "{{ media_hotpath_owner }}"
-    group: "{{ media_hotpath_group }}"
-    mode: "{{ media_hotpath_mode }}"

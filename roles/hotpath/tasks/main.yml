@@ -1,0 +1,33 @@
+---
+- name: Check the hot path list
+  ansible.builtin.assert:
+    that:
+      - item.name is defined
+      - item.path is defined
+      - item.path is string
+      - item.path.startswith('/')
+      - item.path | length > 1
+    fail_msg: "A hotpaths item needs a name and an absolute path: {{ item }}"
+    quiet: true
+  loop: "{{ hotpaths }}"
+  loop_control:
+    label: "{{ item.name | default('?') }}"
+
+- name: Check the hot paths are different
+  ansible.builtin.assert:
+    that:
+      - (hotpaths | map(attribute='path') | list | unique | length) == (hotpaths | length)
+    fail_msg: "Two hotpaths items have the same path"
+    quiet: true
+
+- name: Create the hot path directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default(hotpath_default_owner) }}"
+    group: "{{ item.group | default(hotpath_default_group) }}"
+    mode: "{{ item.mode | default(hotpath_default_mode) }}"
+  loop: "{{ hotpaths }}"
+  when: item.enabled | default(true) | bool
+  loop_control:
+    label: "{{ item.name }} ({{ item.path }})"

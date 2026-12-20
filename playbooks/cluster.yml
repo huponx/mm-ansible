@@ -14,10 +14,10 @@
       tags: [reloader, cluster]
     - role: application-pvc
       tags: [pvc, cluster]
-    # the library the media service reads (hostPath); it must exist before the pod starts
-    - role: media-hotpath
-      when: media_hotpath_enabled | default(true) | bool
-      tags: [media-hotpath, cluster]
+    # the host directories services mount (hostPath): the media library, the files of the library service, ...; they must exist before the pods
+    # start. What exists is the list `hotpaths` of group_vars/all/hotpaths.yml: a new one is an item there.
+    - role: hotpath
+      tags: [hotpath, cluster]
     - role: k8s-secrets
       tags: [secrets, cluster]
     - role: alloy
