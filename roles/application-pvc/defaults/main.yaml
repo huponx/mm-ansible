@@ -9,7 +9,7 @@ application_pvcs:
     storage: 5Gi
   # Puzzle files uploaded to chess (CHESS_IMPORTS_DIR), cut and imported by chess-worker; both mount it (one node only).
   - name: chess-files
-    storage: 20Gi
+    storage: 5Gi
   # Cache of the media service (MEDIA_CACHE_DIR): HLS segments, thumbnails, frames, clips and converted subtitles. It can be
   # deleted at any time (everything is made again); the service keeps it under MEDIA_CACHE_MAX_BYTES (8Gi in the chart).
   - name: media-cache
