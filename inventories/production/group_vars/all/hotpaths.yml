@@ -1,0 +1,18 @@
+---
+# Host directories that services mount from the node (role hotpath, tag `hotpath`, applied by `make deploy TAGS=hotpath`).
+# Each one must exist before the pod that mounts it starts: the charts use a hostPath of type Directory, so a pod stays Pending without it.
+# One node only (hostPath). To add one, add an item; the role, the playbook and the tag need no change.
+#
+# Item: name, path (absolute), and optionally owner, group, mode, enabled (default true), note.
+# What an item does not say comes from hotpath_default_owner / _group / _mode (65532, 65532, 2775: the uid and gid of the containers of
+# our services; setgid + group write, so a user in that group, `usermod -aG <group> <user>`, can copy files in without sudo).
+hotpaths:
+  # The media library of the media service: people fill it by hand (scp, rsync, a file manager). The media chart mounts it read-only at /data/media.
+  - name: media
+    path: /data/media
+    note: the media chart mounts it read-only
+  # The files of the library service (ebooks, kept once by content as blobs/ab/cd/<sha256>.<ext>). The library and library-worker charts mount it
+  # (hostPath, written by the pods) at /data/library. This is the data to back up: the database holds the metadata only.
+  - name: library
+    path: /data/library
+    note: written by library and library-worker

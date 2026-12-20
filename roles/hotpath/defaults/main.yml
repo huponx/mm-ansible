@@ -1,0 +1,19 @@
+---
+# Host directories ("hot paths") that a service mounts from the node (hostPath, type Directory): they must exist before the pod starts,
+# or the pod stays Pending. The list is declared in inventories/.../group_vars/all/hotpaths.yml; to add one, add an item there, nothing else.
+#
+# An item:
+#   name:    a short label (used in the task output and the checks)
+#   path:    the absolute path on the node
+#   owner:   (optional) uid or name of the owner
+#   group:   (optional) gid or name of the group
+#   mode:    (optional) mode as a string
+#   enabled: (optional, default true) false skips it without removing the item
+#   note:    (optional) what it is for (not used by the role)
+hotpaths: []
+
+# What an item that does not say gets: the uid and gid of the container of our services (their images run as 65532:65532).
+# 2 = setgid: a file made inside belongs to the group of the directory; group write lets an operator in that group copy or restore files.
+hotpath_default_owner: "65532"
+hotpath_default_group: "65532"
+hotpath_default_mode: "2775"

@@ -133,6 +133,18 @@ postgres_users:
     databases:
       - name: chess
         priv: SELECT
+  - name: library-user-migration
+    databases:
+      - name: library
+        priv: ALL
+  - name: library-user-rw
+    databases:
+      - name: library
+        priv: SELECT,INSERT,UPDATE,DELETE
+  - name: library-user-ro
+    databases:
+      - name: library
+        priv: SELECT
 
 # Remove a user: set `state: absent` (its objects are reassigned to postgres, the database stays).
 #   - name: old-user

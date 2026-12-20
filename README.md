@@ -38,14 +38,14 @@ flowchart LR
 | `inventories/production/group_vars/all/*.yml` | Variables. `*_vault.yml` files are encrypted |
 | `playbooks/site.yml` | Everything: preflight, common, cluster, database, cache |
 | `playbooks/{cluster,database,cache,common}.yml` | One part each, imported by `site.yml` |
-| `roles/` | `microk8s`, `coredns`, `argocd`, `reloader`, `alloy`, `application-pvc`, `k8s-secrets`, `postgres`, `redis`, `vault`, `common`, `backup`, `media-hotpath` |
+| `roles/` | `microk8s`, `coredns`, `argocd`, `reloader`, `alloy`, `application-pvc`, `k8s-secrets`, `postgres`, `redis`, `vault`, `common`, `backup`, `hotpath` |
 | `.github/workflows/ci.yml` | Pull requests: lint, syntax check, then a dry run with diff of what the PR deploys (same tag plan as the deploy) |
 | `.github/workflows/drift.yml` | Every Monday (and by hand): a full dry run, to see drift between the server and the repository |
 | `.github/workflows/deploy.yml` | Push to `main` or manual run: deploy |
 | `huponx/actions` `ansible-setup` | Shared setup action (lives in the `actions` repo, used as `@v1`): Python, collections, SSH, vault file |
 | `Makefile` | Short commands, see `make help` |
 
-Tags: `microk8s`, `coredns`, `argocd`, `reloader`, `alloy` (`monitoring`), `pvc`, `secrets`, `vault`, `postgres`, `postgres_users`, `redis`, `common`, `backup`, `media-hotpath`
+Tags: `microk8s`, `coredns`, `argocd`, `reloader`, `alloy` (`monitoring`), `pvc`, `secrets`, `vault`, `postgres`, `postgres_users`, `redis`, `common`, `backup`, `hotpath`
 (plus group tags `cluster`, `database`, `cache`).
 
 ## One-time setup
@@ -322,7 +322,7 @@ make lint                           # yamllint + ansible-lint
 
 | Changed files | Deploys |
 |---|---|
-| `roles/<role>/**` or `group_vars/all/<role>*.yml` of `microk8s`, `argocd`, `reloader`, `application-pvc` (tag `pvc`), `k8s-secrets` (tag `secrets`), `alloy` (tag `alloy`), `coredns`, `vault`, `postgres`, `redis`, `common`, `backup`, `media-hotpath` (`group_vars/all/media*.yml`) | only the tags of those components, for example `argocd` |
+| `roles/<role>/**` or `group_vars/all/<role>*.yml` of `microk8s`, `argocd`, `reloader`, `application-pvc` (tag `pvc`), `k8s-secrets` (tag `secrets`), `alloy` (tag `alloy`), `coredns`, `vault`, `postgres`, `redis`, `common`, `backup`, `hotpath` (`group_vars/all/hotpaths*.yml`) | only the tags of those components, for example `argocd` |
 | docs (`*.md`), `.github/**`, `scripts/**`, `Makefile`, lint configs, `requirements.txt`, `.env.example` | nothing: the deploy job and its approval are skipped |
 | anything else (`playbooks/`, `inventories/**/hosts.ini`, `ansible.cfg`, `requirements.yml`, a new role) | everything |
 
@@ -977,7 +977,7 @@ from the histograms in `gocommon/metrics` (keep it on the counters) or add `excl
 | `vault` | HashiCorp Vault and External Secrets Operator. Off unless `vault_enabled: true` | `vault_ingress_host`, `vault_dev_mode`, `eso_chart_version` |
 | `common` | Optional: unattended upgrades, fail2ban, UFW. Off unless `common_enabled: true` | `common_ufw_enabled`, `common_ufw_rules` |
 | `backup` | Optional: daily PostgreSQL dumps and Redis RDB copy via a systemd timer. Off unless `backup_enabled: true` | `backup_dir`, `backup_keep_days`, `backup_schedule`, `backup_pvc_enabled`, `backup_pvc_path` |
-| `media-hotpath` | The media library: a host directory (`/data/media`, owner 65532, mode `2775` setgid) that the `media` chart mounts read-only (hostPath). People copy the video and audio files into it by hand. On unless `media_hotpath_enabled: false`; run it before the first deploy of the chart, which stays Pending without the directory | `media_hotpath_enabled`, `media_hotpath`, `media_hotpath_owner`, `media_hotpath_group`, `media_hotpath_mode` |
+| `hotpath` | The host directories services mount from the node (hostPath, type Directory: a pod stays Pending until its directory exists): the list `hotpaths` of `group_vars/all/hotpaths.yml`, one item per directory (`name`, `path`, optional `owner`, `group`, `mode`, `enabled`, `note`; the defaults are owner/group 65532 and mode `2775` setgid). Today: `media` (`/data/media`, the media library people fill by hand, mounted read-only by the `media` chart) and `library` (`/data/library`, the ebooks the `library` and `library-worker` charts write, the data to back up). **To add one, add an item to the list**: the role, the playbook and the tag need no change. Run it before the first deploy of the chart that mounts the directory | `hotpaths`, `hotpath_default_owner`, `hotpath_default_group`, `hotpath_default_mode` |
 
 Before enabling the firewall (`common_ufw_enabled: true`) make sure the SSH port and the cluster ports you use are in `common_ufw_rules`.
 Backups are stored on the same server: copy `backup_dir` somewhere else for real disaster recovery.
