@@ -9,7 +9,7 @@
 set -euo pipefail
 command -v openssl >/dev/null || { echo "openssl is required" >&2; exit 1; }
 
-services="identity workspace finance billing integration calendar dictionary courier audit chess library"
+services="identity workspace finance billing integration calendar dictionary courier audit chess library utilities"
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 # one line per user: <svc> <kind> <password> (bash 3.2 on macOS has no associative arrays)

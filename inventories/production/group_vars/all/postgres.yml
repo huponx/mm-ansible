@@ -85,6 +85,18 @@ postgres_users:
     databases:
       - name: calendar
         priv: SELECT
+  - name: utilities-user-migration
+    databases:
+      - name: utilities
+        priv: ALL
+  - name: utilities-user-rw
+    databases:
+      - name: utilities
+        priv: SELECT,INSERT,UPDATE,DELETE
+  - name: utilities-user-ro
+    databases:
+      - name: utilities
+        priv: SELECT
   - name: dictionary-user-migration
     databases:
       - name: dictionary
