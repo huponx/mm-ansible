@@ -30,6 +30,7 @@ integration_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 billing_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 calendar_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 utilities_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
+agenda_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 chess_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 media_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 media_signing=$(openssl rand -hex 32)
@@ -68,6 +69,11 @@ echo "  application-calendar-client:"
 echo "    secret: \"$calendar_client\""
 echo "  application-utilities-client:"
 echo "    secret: \"$utilities_client\""
+echo "  application-agenda-client:"
+echo "    secret: \"$agenda_client\""
+echo "  application-agenda-storage:    # NOT generated: the API token of the R2 bucket of agenda (Cloudflare: R2 > Manage API tokens, Object Read & Write on that bucket)"
+echo "    access-key-id: \"<R2 access key id>\""
+echo "    secret-access-key: \"<R2 secret access key>\""
 echo "  application-chess-client:"
 echo "    secret: \"$chess_client\""
 echo "  application-media-client:"

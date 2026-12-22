@@ -97,6 +97,18 @@ postgres_users:
     databases:
       - name: utilities
         priv: SELECT
+  - name: agenda-user-migration
+    databases:
+      - name: agenda
+        priv: ALL
+  - name: agenda-user-rw
+    databases:
+      - name: agenda
+        priv: SELECT,INSERT,UPDATE,DELETE
+  - name: agenda-user-ro
+    databases:
+      - name: agenda
+        priv: SELECT
   - name: dictionary-user-migration
     databases:
       - name: dictionary
