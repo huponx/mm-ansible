@@ -1,0 +1,116 @@
+---
+# Restore of one database (or the globals) from restic on R2 (restore_source=remote) or from backup_dir (local).
+# See playbooks/backup-restore.yml for the variables.
+- name: Check the restore variables
+  ansible.builtin.assert:
+    that:
+      - restore_database is defined
+      - restore_database is match('^([A-Za-z0-9_-]+)$')
+      - restore_source | default('remote') in ['remote', 'local']
+      - restore_snapshot | default('latest') is match('^[A-Za-z0-9]+$')
+      - restore_stamp | default('') is match('^[0-9-]*$')
+      - restore_source | default('remote') == 'local' or backup_remote_enabled | bool
+    fail_msg: >-
+      restore_database is required (letters, digits, _ and -, or __globals__); restore_source is remote or local
+      (remote needs backup_remote_enabled); restore_snapshot is a restic snapshot id or latest; restore_stamp is
+      like 20261222-030001.
+    quiet: true
+
+- name: Restore {{ restore_database }}
+  vars:
+    restore_src: "{{ restore_source | default('remote') }}"
+    restore_pattern: >-
+      {{ 'postgres-globals-' ~ (restore_stamp | default('') | ternary(restore_stamp | default(''), '*')) ~ '.sql.gz'
+         if restore_database == '__globals__' else
+         'postgres-' ~ restore_database ~ '-' ~ (restore_stamp | default('') | ternary(restore_stamp | default(''), '*')) ~ '.dump' }}
+  block:
+    - name: Fix the time stamp of this run
+      ansible.builtin.set_fact:
+        restore_run_stamp: "{{ lookup('pipe', 'date +%Y%m%d-%H%M%S') }}"
+
+    - name: Create a private temporary directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: mm-restore-
+      register: restore_tmp
+
+    - name: Fetch the files from restic
+      ansible.builtin.shell: |
+        set -a; . {{ backup_remote_env_file | quote }}; set +a
+        restic restore {{ restore_snapshot | default('latest') | quote }} --tag postgres --host mm \
+          --target {{ restore_tmp.path | quote }} --include {{ ('*/' ~ restore_pattern) | quote }}
+      args:
+        executable: /bin/bash
+      changed_when: false
+      no_log: true
+      when: restore_src == 'remote'
+
+    - name: Look for the dump
+      ansible.builtin.find:
+        paths: "{{ restore_tmp.path if restore_src == 'remote' else backup_dir }}"
+        patterns: "{{ restore_pattern }}"
+        recurse: "{{ restore_src == 'remote' }}"
+      register: restore_found
+
+    - name: Pick the newest file
+      ansible.builtin.assert:
+        that: restore_found.files | length > 0
+        fail_msg: "No file {{ restore_pattern }} in {{ 'snapshot ' ~ (restore_snapshot | default('latest')) if restore_src == 'remote' else backup_dir }}"
+        quiet: true
+
+    - name: Remember the file
+      ansible.builtin.set_fact:
+        restore_file: "{{ restore_found.files | map(attribute='path') | sort | last }}"
+
+    - name: Restore the globals (roles and grants)
+      ansible.builtin.shell: |
+        set -o pipefail
+        gunzip -c < {{ restore_file | quote }} | sudo -u postgres psql -q postgres
+      args:
+        executable: /bin/bash
+      changed_when: true
+      when: restore_database == '__globals__'
+
+    - name: Restore the database
+      when: not (restore_database == '__globals__')
+      block:
+        - name: Does the database exist
+          ansible.builtin.command:
+            argv: [sudo, -u, postgres, psql, -Atc, "SELECT 1 FROM pg_database WHERE datname = '{{ restore_database }}'"]
+          register: restore_exists
+          changed_when: false
+
+        - name: Safety dump of the current database before restoring over it
+          ansible.builtin.shell: |
+            sudo -u postgres pg_dump --format=custom {{ restore_database | quote }} > {{ (backup_dir ~ '/pre-restore-' ~ restore_database ~ '-' ~ restore_run_stamp ~ '.dump') | quote }}
+          args:
+            executable: /bin/bash
+          changed_when: true
+          when: restore_exists.stdout | trim == '1'
+
+        - name: Create the database when it is missing
+          ansible.builtin.command:
+            argv: [sudo, -u, postgres, createdb, "{{ restore_database }}"]
+          changed_when: true
+          when: restore_exists.stdout | trim != '1'
+
+        - name: Run pg_restore
+          ansible.builtin.shell: |
+            sudo -u postgres pg_restore -d {{ restore_database | quote }} --clean --if-exists < {{ restore_file | quote }}
+          args:
+            executable: /bin/bash
+          changed_when: true
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg: >-
+          Restored {{ restore_database }} from {{ restore_file }}
+          ({{ restore_src }}{{ ', snapshot ' ~ (restore_snapshot | default('latest')) if restore_src == 'remote' else '' }}).
+          {{ ('Safety dump: ' ~ backup_dir ~ '/pre-restore-' ~ restore_database ~ '-' ~ restore_run_stamp ~ '.dump')
+             if (not (restore_database == '__globals__') and restore_exists.stdout | trim == '1') else '' }}
+  always:
+    - name: Remove the temporary directory
+      ansible.builtin.file:
+        path: "{{ restore_tmp.path }}"
+        state: absent
+      when: restore_tmp is defined and restore_tmp.path is defined

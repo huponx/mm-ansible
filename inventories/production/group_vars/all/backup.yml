@@ -1,0 +1,14 @@
+# Offsite copy of the PostgreSQL backups to Cloudflare R2 with restic (role backup).
+# Secrets (R2 token, restic password) come from backup_vault.yml (ansible-vault encrypted), see the README.
+# Create it with: ansible-vault create inventories/production/group_vars/all/backup_vault.yml
+#   vault_backup_remote_access_key_id: "<R2 access key id>"
+#   vault_backup_remote_secret_access_key: "<R2 secret access key>"
+#   vault_backup_remote_password: "<restic repository password>"
+# The backup role itself (daily local dumps) and the offsite copy are both on.
+backup_enabled: true
+backup_remote_enabled: true
+# s3:https://<account-id>.r2.cloudflarestorage.com/<bucket>/mm
+backup_remote_repository: "s3:https://fc0bc8b97ce48b949164fa5d0875513c.r2.cloudflarestorage.com/mm-backup/mm"
+backup_remote_keep_daily: 14
+backup_remote_keep_weekly: 8
+backup_remote_keep_monthly: 6

@@ -3,6 +3,7 @@ extends: default
 ignore: |
   inventories/production/group_vars/all/postgres_vault.yml
   inventories/production/group_vars/all/redis_vault.yml
+  inventories/production/group_vars/all/backup_vault.yml
 rules:
   line-length: disable
   truthy:

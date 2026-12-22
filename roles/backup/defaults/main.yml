@@ -15,3 +15,19 @@ backup_redis: true
 backup_pvc_enabled: false
 backup_pvc_path: ""
 backup_pvc_name: dictionary-files
+
+# Push the PostgreSQL dumps (per-database dumps and globals) to S3-compatible object storage (Cloudflare R2) with restic.
+# Encrypted and deduplicated client side. Off by default. Redis and the PVC tarball stay local.
+backup_remote_enabled: false
+# s3:https://<account-id>.r2.cloudflarestorage.com/<bucket>/mm
+backup_remote_repository: ""
+# Secrets live in backup_vault.yml (ansible-vault). R2 token limited to the backup bucket (Object Read & Write).
+backup_remote_access_key_id: "{{ vault_backup_remote_access_key_id | default('') }}"
+backup_remote_secret_access_key: "{{ vault_backup_remote_secret_access_key | default('') }}"
+# restic repository password. Keep a copy off the server: without it the snapshots cannot be read.
+backup_remote_password: "{{ vault_backup_remote_password | default('') }}"
+# Retention of restic snapshots (restic forget --prune). The remote does not use backup_keep_days.
+backup_remote_keep_daily: 14
+backup_remote_keep_weekly: 8
+backup_remote_keep_monthly: 6
+backup_remote_env_file: /etc/mm-backup-restic.env

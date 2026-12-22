@@ -1,0 +1,185 @@
+name: Backup and restore
+
+# Run by hand: back up PostgreSQL to R2 now, restore a database from R2 (or from the server's local dumps),
+# or check the integrity of the restic repository (also weekly).
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "What to do"
+        type: choice
+        options: [backup, restore, check]
+        default: backup
+      database:
+        description: "restore: database name, or __globals__ for roles and grants"
+        type: string
+        required: false
+      source:
+        description: "restore: where the dump comes from"
+        type: choice
+        options: [remote, local]
+        default: remote
+      snapshot:
+        description: "restore from remote: restic snapshot id (latest by default)"
+        type: string
+        default: latest
+      confirm:
+        description: "restore: type the database name again to confirm"
+        type: string
+        required: false
+  schedule:
+    - cron: "0 4 * * 0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ansible-prod
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'backup'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: production
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: huponx/actions/.github/actions/ansible-setup@v1
+        with:
+          ssh-private-key: ${{ secrets.ANSIBLE_SSH_PRIVATE_KEY }}
+          known-hosts: ${{ secrets.ANSIBLE_KNOWN_HOSTS }}
+          vault-password: ${{ secrets.ANSIBLE_VAULT_PASS }}
+          host: ${{ vars.ANSIBLE_HOST }}
+          user: ${{ vars.ANSIBLE_USER }}
+          port: ${{ vars.ANSIBLE_SSH_PORT || '22' }}
+
+      - name: Apply the backup role (script, units, restic)
+        run: ansible-playbook playbooks/common.yml --tags backup
+
+      - name: Run the backup now
+        run: |
+          ansible all -b -m ansible.builtin.systemd -a "name=mm-backup.service state=started"
+
+      - name: Snapshots in the repository
+        id: snapshots
+        run: |
+          set -o pipefail
+          ansible all -b -m ansible.builtin.shell \
+            -a "set -a; . /etc/mm-backup-restic.env; set +a; restic snapshots --tag postgres --compact" \
+            2>&1 | tee snapshots.log
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Backup"
+            echo '```'
+            tail -n 40 snapshots.log 2>/dev/null || echo "No snapshot list (the remote may be off)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove secrets
+        if: always()
+        run: |
+          [ -n "${SECRETS_DIR:-}" ] && rm -rf "$SECRETS_DIR" || true
+          rm -f snapshots.log
+
+  restore:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'restore'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # The environment can require a reviewer: a restore overwrites a live database.
+    environment: production
+    steps:
+      - name: Check the inputs
+        env:
+          DATABASE: ${{ inputs.database }}
+          CONFIRM: ${{ inputs.confirm }}
+          SOURCE: ${{ inputs.source }}
+          SNAPSHOT: ${{ inputs.snapshot }}
+        run: |
+          [ -n "$DATABASE" ] || { echo "database is required"; exit 1; }
+          [[ "$DATABASE" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "invalid database name"; exit 1; }
+          [ "$CONFIRM" = "$DATABASE" ] || { echo "confirm must equal the database name"; exit 1; }
+          [[ "$SOURCE" =~ ^(remote|local)$ ]] || { echo "invalid source"; exit 1; }
+          [[ "${SNAPSHOT:-latest}" =~ ^[A-Za-z0-9]+$ ]] || { echo "invalid snapshot"; exit 1; }
+
+      - uses: actions/checkout@v5
+
+      - uses: huponx/actions/.github/actions/ansible-setup@v1
+        with:
+          ssh-private-key: ${{ secrets.ANSIBLE_SSH_PRIVATE_KEY }}
+          known-hosts: ${{ secrets.ANSIBLE_KNOWN_HOSTS }}
+          vault-password: ${{ secrets.ANSIBLE_VAULT_PASS }}
+          host: ${{ vars.ANSIBLE_HOST }}
+          user: ${{ vars.ANSIBLE_USER }}
+          port: ${{ vars.ANSIBLE_SSH_PORT || '22' }}
+
+      - name: Restore
+        env:
+          DATABASE: ${{ inputs.database }}
+          SOURCE: ${{ inputs.source }}
+          SNAPSHOT: ${{ inputs.snapshot }}
+        run: |
+          set -o pipefail
+          extra=$(jq -nc --arg d "$DATABASE" --arg s "$SOURCE" --arg n "${SNAPSHOT:-latest}" \
+            '{restore_database: $d, restore_source: $s, restore_snapshot: $n}')
+          ansible-playbook playbooks/backup-restore.yml -e "$extra" 2>&1 | tee restore.log
+
+      - name: Summary
+        if: always()
+        env:
+          DATABASE: ${{ inputs.database }}
+        run: |
+          {
+            echo "## Restore of $DATABASE"
+            echo '```'
+            grep -A6 "PLAY RECAP" restore.log 2>/dev/null || echo "No recap found"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove secrets
+        if: always()
+        run: |
+          [ -n "${SECRETS_DIR:-}" ] && rm -rf "$SECRETS_DIR" || true
+          rm -f restore.log
+
+  check:
+    if: github.event_name == 'schedule' || inputs.action == 'check'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: huponx/actions/.github/actions/ansible-setup@v1
+        with:
+          ssh-private-key: ${{ secrets.ANSIBLE_SSH_PRIVATE_KEY }}
+          known-hosts: ${{ secrets.ANSIBLE_KNOWN_HOSTS }}
+          vault-password: ${{ secrets.ANSIBLE_VAULT_PASS }}
+          host: ${{ vars.ANSIBLE_HOST }}
+          user: ${{ vars.ANSIBLE_USER }}
+          port: ${{ vars.ANSIBLE_SSH_PORT || '22' }}
+
+      - name: restic check
+        run: |
+          set -o pipefail
+          ansible all -b -m ansible.builtin.shell \
+            -a "set -a; . /etc/mm-backup-restic.env; set +a; restic check" 2>&1 | tee check.log
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## restic check"
+            echo '```'
+            tail -n 20 check.log 2>/dev/null || echo "No output"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove secrets
+        if: always()
+        run: |
+          [ -n "${SECRETS_DIR:-}" ] && rm -rf "$SECRETS_DIR" || true
+          rm -f check.log

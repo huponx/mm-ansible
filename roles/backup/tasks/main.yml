@@ -7,6 +7,63 @@
     group: root
     mode: "0700"
 
+- name: Check the remote backup settings
+  ansible.builtin.assert:
+    that:
+      - backup_remote_repository | length > 0
+      - backup_remote_access_key_id | length > 0
+      - backup_remote_secret_access_key | length > 0
+      - backup_remote_password | length > 0
+    fail_msg: >-
+      backup_remote_enabled is true but backup_remote_repository or one of vault_backup_remote_access_key_id,
+      vault_backup_remote_secret_access_key, vault_backup_remote_password is missing (see backup_vault.yml).
+    quiet: true
+  when: backup_remote_enabled | bool
+
+- name: Install restic
+  ansible.builtin.apt:
+    name: restic
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: backup_remote_enabled | bool
+
+- name: Write the restic environment file
+  ansible.builtin.copy:
+    dest: "{{ backup_remote_env_file }}"
+    content: |
+      RESTIC_REPOSITORY='{{ backup_remote_repository }}'
+      RESTIC_PASSWORD='{{ backup_remote_password }}'
+      AWS_ACCESS_KEY_ID='{{ backup_remote_access_key_id }}'
+      AWS_SECRET_ACCESS_KEY='{{ backup_remote_secret_access_key }}'
+      AWS_DEFAULT_REGION='auto'
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: backup_remote_enabled | bool
+
+- name: Remove the restic environment file when the remote is off
+  ansible.builtin.file:
+    path: "{{ backup_remote_env_file }}"
+    state: absent
+  when: not (backup_remote_enabled | bool)
+
+- name: Initialise the restic repository (once)
+  ansible.builtin.shell: |
+    set -a; . {{ backup_remote_env_file | quote }}; set +a
+    if restic cat config >/dev/null 2>&1; then
+      echo exists
+    else
+      restic init
+    fi
+  args:
+    executable: /bin/bash
+  register: backup_restic_init
+  changed_when: "'exists' not in backup_restic_init.stdout"
+  no_log: true
+  when: backup_remote_enabled | bool and not ansible_check_mode
+
 - name: Install the backup script
   ansible.builtin.template:
     src: mm-backup.sh.j2
@@ -23,6 +80,7 @@
       Description=PostgreSQL and Redis backup
       [Service]
       Type=oneshot
+      {{ ('EnvironmentFile=' ~ backup_remote_env_file) if backup_remote_enabled | bool else '' }}
       ExecStart=/usr/local/sbin/mm-backup
     owner: root
     group: root

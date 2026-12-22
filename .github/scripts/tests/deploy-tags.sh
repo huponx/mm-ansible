@@ -25,6 +25,7 @@ expect "tags/alloy" inventories/production/group_vars/all/alloy.yml
 expect "tags/alloy" roles/alloy/tasks/main.yml README.md
 expect "tags/alloy,secrets" inventories/production/group_vars/all/k8s_secrets.yml roles/alloy/defaults/main.yml
 expect "tags/argocd" roles/argocd/tasks/main.yml
+expect "tags/backup" roles/backup/tasks/main.yml inventories/production/group_vars/all/backup.yml
 expect "all/" playbooks/cluster.yml
 expect "all/" roles/alloy/defaults/main.yml playbooks/site.yml
 expect "all/" some/unknown/path

@@ -976,7 +976,7 @@ from the histograms in `gocommon/metrics` (keep it on the counters) or add `excl
 | `k8s-secrets` | Create, replace, merge-patch and delete Kubernetes Secrets | `k8s_secrets`, `vault_k8s_secrets` |
 | `vault` | HashiCorp Vault and External Secrets Operator. Off unless `vault_enabled: true` | `vault_ingress_host`, `vault_dev_mode`, `eso_chart_version` |
 | `common` | Optional: unattended upgrades, fail2ban, UFW. Off unless `common_enabled: true` | `common_ufw_enabled`, `common_ufw_rules` |
-| `backup` | Optional: daily PostgreSQL dumps and Redis RDB copy via a systemd timer. Off unless `backup_enabled: true` | `backup_dir`, `backup_keep_days`, `backup_schedule`, `backup_pvc_enabled`, `backup_pvc_path` |
+| `backup` | Optional: daily PostgreSQL dumps and Redis RDB copy via a systemd timer. Off unless `backup_enabled: true` | `backup_dir`, `backup_keep_days`, `backup_schedule`, `backup_pvc_enabled`, `backup_pvc_path`, `backup_remote_enabled`, `backup_remote_repository`, `backup_remote_keep_daily/weekly/monthly` |
 | `hotpath` | The host directories services mount from the node (hostPath, type Directory: a pod stays Pending until its directory exists): the list `hotpaths` of `group_vars/all/hotpaths.yml`, one item per directory (`name`, `path`, optional `owner`, `group`, `mode`, `enabled`, `note`; the defaults are owner/group 65532 and mode `2775` setgid). Today: `media` (`/data/media`, the media library people fill by hand, mounted read-only by the `media` chart) and `library` (`/data/library`, the ebooks the `library` and `library-worker` charts write, the data to back up). **To add one, add an item to the list**: the role, the playbook and the tag need no change. Run it before the first deploy of the chart that mounts the directory | `hotpaths`, `hotpath_default_owner`, `hotpath_default_group`, `hotpath_default_mode` |
 
 Before enabling the firewall (`common_ufw_enabled: true`) make sure the SSH port and the cluster ports you use are in `common_ufw_rules`.
@@ -984,6 +984,35 @@ Backups are stored on the same server: copy `backup_dir` somewhere else for real
 With `backup_pvc_enabled: true` and `backup_pvc_path` (the hostpath directory of the `dictionary-files` PV) the script also writes `dictionary-files-<stamp>.tar.gz`; the same `backup_keep_days` applies.
 Replacing a PVC (for example `dictionary-images` by `dictionary-files`): the name of a claim cannot change, so create the new one and delete the old one in this order. (1) Run `--tags pvc` with the new claim in `application_pvcs`. (2) Deploy the chart that mounts it and check that the pods run. (3) Set `application_pvcs_absent: [dictionary-images]` in `inventories/production/group_vars/all/pvc.yml` (or `<namespace>/<name>`; the default namespace is `pvc_default_namespace`) and run `--tags pvc` again: it runs `kubectl delete pvc --ignore-not-found` for the names listed and nothing else. A claim a pod still mounts stays `Terminating` until the pod is gone, so do it after the rollout. With the `Delete` reclaim policy of `microk8s-hostpath` the PV and its directory are deleted with the claim (check with `microk8s kubectl get sc microk8s-hostpath -o jsonpath='{.reclaimPolicy}'`; with `Retain` delete the PV and the directory by hand). (4) `application_pvcs_absent` is emptied again by the cleanup pull request after the deploy (see One-shot options).
 Restore a database with `pg_restore -d <database> --clean /var/backups/mm/postgres-<database>-<stamp>.dump` (one dump per database, for example `postgres-finance-<stamp>.dump`).
+
+**Offsite copy to Cloudflare R2 (restic)**. With `backup_remote_enabled: true` the script also pushes the PostgreSQL files it just made (every database dump and the globals) to an S3-compatible bucket with [restic](https://restic.net): encrypted and deduplicated on the server, so R2 only sees ciphertext. Redis and the PVC tarball stay local. It runs last, so a failed upload keeps the local dumps and makes `mm-backup.service` fail.
+
+1. In Cloudflare create an R2 bucket (for example `mm-backup`) and an API token limited to that bucket (Object Read & Write). Do not add R2 lifecycle rules: restic owns the lifecycle.
+2. Create `inventories/production/group_vars/all/backup_vault.yml` with `ansible-vault create` and these keys:
+   ```yaml
+   vault_backup_remote_access_key_id: "<R2 access key id>"
+   vault_backup_remote_secret_access_key: "<R2 secret access key>"
+   vault_backup_remote_password: "<restic repository password>"
+   ```
+3. In `group_vars/all/backup.yml` set `backup_remote_enabled: true` and `backup_remote_repository: s3:https://<account-id>.r2.cloudflarestorage.com/<bucket>/mm`, then run `--tags backup` (or the **Backup and restore** workflow). The role installs restic, writes `/etc/mm-backup-restic.env` (0600) and initialises the repository once.
+
+Old backups are cleaned by `restic forget --prune` after each run: the newest `backup_remote_keep_daily` (14) daily, `backup_remote_keep_weekly` (8) weekly and `backup_remote_keep_monthly` (6) monthly snapshots stay. The local `backup_keep_days` only cleans `backup_dir`.
+
+> **Keep the restic password somewhere other than this server** (a password manager). The password and the R2 keys also sit in `/etc/mm-backup-restic.env`, but if the server is lost without a copy of the password the snapshots cannot be read.
+
+**Restore.** The workflow **Backup and restore** (Actions, run by hand): `action=restore`, `database=<name>` (or `__globals__` for roles and grants), `source=remote|local`, `snapshot=latest` or a restic id, `confirm=<name again>`. It runs `playbooks/backup-restore.yml`, which takes a safety dump of the current database to `backup_dir/pre-restore-<db>-<stamp>.dump`, then `pg_restore --clean --if-exists` (it creates the database if it is missing). It does **not** stop the applications: scale down the services that use the database first, and restore `__globals__` before a database on a new server. The same by hand:
+
+```bash
+ansible-playbook playbooks/backup-restore.yml -e restore_database=finance
+ansible-playbook playbooks/backup-restore.yml -e restore_database=finance -e restore_source=local -e restore_stamp=20261222-030001
+# manually on the server
+set -a; . /etc/mm-backup-restic.env; set +a
+restic snapshots --tag postgres
+restic restore latest --tag postgres --target /tmp/r
+sudo -u postgres pg_restore -d <database> --clean --if-exists < /tmp/r/var/backups/mm/postgres-<database>-<stamp>.dump
+```
+
+Check the repository with `restic check`: the workflow runs it every Sunday (or `action=check`).
 
 ## Troubleshooting
 

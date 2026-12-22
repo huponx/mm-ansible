@@ -21,3 +21,15 @@ cp /var/lib/redis/dump.rdb "$dir/redis-$stamp.rdb"
 tar -czf "$dir/{{ backup_pvc_name }}-$stamp.tar.gz" -C "{{ backup_pvc_path }}" .
 {% endif %}
 find "$dir" -type f -mtime +{{ backup_keep_days }} -delete
+{% if backup_remote_enabled | bool and backup_postgres | bool %}
+
+# Remote copy of the PostgreSQL files made above. Last on purpose: if the upload fails the local files are kept
+# (and Redis and the PVC are already done) and the script exits non-zero so systemd marks the run as failed.
+if [ -z "${RESTIC_REPOSITORY:-}" ]; then
+  set -a
+  . {{ backup_remote_env_file }}
+  set +a
+fi
+restic backup --tag postgres --host mm "$dir"/postgres-*-"$stamp".*
+restic forget --tag postgres --host mm --keep-daily {{ backup_remote_keep_daily }} --keep-weekly {{ backup_remote_keep_weekly }} --keep-monthly {{ backup_remote_keep_monthly }} --prune
+{% endif %}
