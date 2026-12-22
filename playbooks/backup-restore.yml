@@ -1,0 +1,17 @@
+---
+# Restore one PostgreSQL database (or the globals: roles and grants) from a backup. Not part of site.yml.
+#   ansible-playbook playbooks/backup-restore.yml -e restore_database=finance
+#   ansible-playbook playbooks/backup-restore.yml -e restore_database=finance -e restore_source=local -e restore_stamp=20261222-030001
+#   ansible-playbook playbooks/backup-restore.yml -e restore_database=__globals__
+# Variables: restore_database (required), restore_source (remote|local, default remote),
+#            restore_snapshot (restic snapshot id, default latest), restore_stamp (local only, default the newest).
+# It does not stop the applications: stop the services that use the database first (see the README).
+- name: Restore PostgreSQL from a backup
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Restore
+      ansible.builtin.include_role:
+        name: backup
+        tasks_from: restore

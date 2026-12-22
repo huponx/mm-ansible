@@ -32,6 +32,7 @@ while IFS= read -r f; do
     roles/backup/*) add_tag backup ;;
     roles/hotpath/*) add_tag hotpath ;;
     inventories/production/group_vars/all/alloy*.yml) add_tag alloy ;;
+    inventories/production/group_vars/all/backup*.yml) add_tag backup ;;
     inventories/production/group_vars/all/argocd*.yml) add_tag argocd ;;
     inventories/production/group_vars/all/coredns*.yml) add_tag coredns ;;
     inventories/production/group_vars/all/k8s_secrets*.yml) add_tag secrets ;;
