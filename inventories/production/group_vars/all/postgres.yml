@@ -109,6 +109,18 @@ postgres_users:
     databases:
       - name: agenda
         priv: SELECT
+  - name: timeline-user-migration
+    databases:
+      - name: timeline
+        priv: ALL
+  - name: timeline-user-rw
+    databases:
+      - name: timeline
+        priv: SELECT,INSERT,UPDATE,DELETE
+  - name: timeline-user-ro
+    databases:
+      - name: timeline
+        priv: SELECT
   - name: dictionary-user-migration
     databases:
       - name: dictionary
@@ -168,6 +180,18 @@ postgres_users:
   - name: library-user-ro
     databases:
       - name: library
+        priv: SELECT
+  - name: transcoder-user-migration
+    databases:
+      - name: transcoder
+        priv: ALL
+  - name: transcoder-user-rw
+    databases:
+      - name: transcoder
+        priv: SELECT,INSERT,UPDATE,DELETE
+  - name: transcoder-user-ro
+    databases:
+      - name: transcoder
         priv: SELECT
 
 # Remove a user: set `state: absent` (its objects are reassigned to postgres, the database stays).
