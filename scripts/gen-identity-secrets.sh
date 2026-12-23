@@ -31,11 +31,14 @@ billing_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 calendar_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 utilities_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 agenda_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
+timeline_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 chess_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 media_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 media_signing=$(openssl rand -hex 32)
 library_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 library_signing=$(openssl rand -hex 32)
+transcoder_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
+transcoder_signing=$(openssl rand -hex 32)
 audit_client=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 audit_pseudonym=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 
@@ -74,6 +77,11 @@ echo "    secret: \"$agenda_client\""
 echo "  application-agenda-storage:    # NOT generated: the API token of the R2 bucket of agenda (Cloudflare: R2 > Manage API tokens, Object Read & Write on that bucket)"
 echo "    access-key-id: \"<R2 access key id>\""
 echo "    secret-access-key: \"<R2 secret access key>\""
+echo "  application-timeline-client:"
+echo "    secret: \"$timeline_client\""
+echo "  application-timeline-storage:    # NOT generated: the API token of the R2 bucket of timeline (Cloudflare: R2 > Manage API tokens, Object Read & Write on that bucket)"
+echo "    access-key-id: \"<R2 access key id>\""
+echo "    secret-access-key: \"<R2 secret access key>\""
 echo "  application-chess-client:"
 echo "    secret: \"$chess_client\""
 echo "  application-media-client:"
@@ -84,6 +92,10 @@ echo "  application-library-client:"
 echo "    secret: \"$library_client\""
 echo "  application-library-signing-key:"
 echo "    key: \"$library_signing\"    # HMAC key of the signed URLs of the library file plane; changing it invalidates every URL given out"
+echo "  application-transcoder-client:"
+echo "    secret: \"$transcoder_client\""
+echo "  application-transcoder-signing-key:"
+echo "    key: \"$transcoder_signing\"    # HMAC key of the upload and preview links of transcoder"
 echo "  application-audit-client:"
 echo "    secret: \"$audit_client\""
 echo "  application-audit-pseudonym-key:"

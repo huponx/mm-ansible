@@ -16,3 +16,9 @@ hotpaths:
   - name: library
     path: /data/library
     note: written by library and library-worker
+  # The working files of the transcoder service: raw uploads, previews and results until they are stored by the caller. The transcoder
+  # and transcoder-worker charts mount it (hostPath, written by the pods) at /data/transcoder. Temporary: nothing to back up.
+  - name: transcoder
+    path: /data/transcoder
+    mode: "2770"
+    note: raw and temporary videos of transcoder, nothing to back up
